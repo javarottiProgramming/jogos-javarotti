@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Sinuca Intergaláctica · v2.1.0</title>
+<title>Sinuca Intergaláctica · v2.1.1</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
   #stage { position: fixed; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; }
@@ -20,7 +20,7 @@
  * Motor JGK-16 — Javarotti Game Kit, família 16-bit (pixel art 2D, Mode 7, sampler estilo SNES). Nasceu na Sinuca Intergaláctica (2026-11-21).
  * O JGK é o coração do time de agentes Javarotti: aprende jogo após jogo e melhora o jeito de construir. */
 'use strict';
-const K = window.K = { id: 'sinuca' /* 2.1.0: identidade do jogo na rede (JGK-NET: o id da sala leva este nome + a versão) */, version: '2.1.0', /* ÚNICO lugar da versão (regra 14): título, créditos e <title> leem daqui */ debug: window.__KDBG || {} };
+const K = window.K = { id: 'sinuca' /* 2.1.0: identidade do jogo na rede (JGK-NET: o id da sala leva este nome + a versão) */, version: '2.1.1', /* ÚNICO lugar da versão (regra 14): título, créditos e <title> leem daqui */ debug: window.__KDBG || {} };
 const TAU = Math.PI * 2, DT = 1 / 60;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -1591,6 +1591,22 @@ NET.app = { id: K.id || 'jgk', v: K.version, proto: 1 };
 NET.CODE_A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   /* sem 0/O/1/I/L */
 NET.newCode = () => { let s = ''; for (let i = 0; i < 4; i++) s += NET.CODE_A[(Math.random() * NET.CODE_A.length) | 0]; return s; };
 NET.cleanCode = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1').split('').filter(ch => NET.CODE_A.includes(ch)).join('').slice(0, 4);
+/* NOME DO JOGADOR (regra do Pedro, 2026-11-28): digitado pelo próprio jogador ao criar ou entrar na sala (nunca sorteado), SÓ letras e números, no máximo 3 palavras e 20 caracteres.
+ * K.net.cleanName(s, digitando): limpa o texto (digitando=true mantém o espaço do fim para a próxima palavra); K.net.nameOk(s): tem nome? O anfitrião limpa de novo o nome que chega do convidado.
+ * K.net.nameBox: <input> de verdade fora da tela (abre o teclado do celular); o jogo desenha o campo e chama focus() no toque. O jogo guarda o nome no save local (SAVE.mp.nick) e já preenche da próxima vez. */
+NET.NAME_MAX = 20; NET.NAME_WORDS = 3;
+NET.cleanName = (s, typing) => { let t = String(s == null ? '' : s).replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').replace(/^ /, ''); t = t.split(' ').slice(0, NET.NAME_WORDS).join(' ').slice(0, NET.NAME_MAX); return typing ? t : t.trim(); };
+NET.nameOk = s => NET.cleanName(s).length > 0;
+const NB = NET.nameBox = { el: null, value: '', onchange: null, onenter: null };
+NB.ensure = () => { if (NB.el) return NB.el; const el = NB.el = document.createElement('input'); el.type = 'text'; el.autocomplete = 'off'; el.spellcheck = false; el.autocapitalize = 'words'; el.setAttribute('aria-label', 'Seu nome');
+  el.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;margin:0;font-size:16px;z-index:-1';
+  el.addEventListener('input', () => { const v = NET.cleanName(el.value, true); if (v !== el.value) el.value = v; NB.value = v; if (NB.onchange) NB.onchange(v); });
+  el.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); el.blur(); if (NB.onenter) NB.onenter(); } else if (e.key === 'Escape') el.blur(); });
+  el.addEventListener('keyup', e => e.stopPropagation()); document.body.appendChild(el); return el; };
+NB.set = v => { NB.value = NET.cleanName(v, true); if (NB.el) NB.el.value = NB.value; };
+NB.focus = () => { const el = NB.ensure(); el.value = NB.value; try { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} };
+NB.blur = () => { if (NB.el) NB.el.blur(); };
+NB.focused = () => !!NB.el && document.activeElement === NB.el;
 NET.peerId = code => NET.app.id + String(NET.app.v).split('.').slice(0, 2).join('') + '-' + code;
 NET.room = null; NET.role = null; NET.me = -1;
 const NR = { S: null, links: {}, host: null, nextId: 1, pingT: 0 };
@@ -1605,7 +1621,7 @@ NET.host = async o => {
   for (let i = 0; i < 6 && !S; i++) { code = NET.newCode(); try { S = await NET.signal(NET.peerId(code)); } catch (e) { if (e.why !== 'id') throw e; } }
   if (!S) throw { why: 'sinal', msg: 'não achei código livre' };
   NR.S = S; NR.links = {}; NR.nextId = 1; NET.role = 'host'; NET.me = 0; NET.active = true;
-  NET.room = { code, mode: o.mode || '1x1', max: NET.modeMax(o.mode || '1x1'), level: o.level || 'sorteio', goal: o.goal || 10, st: 'lobby', players: [{ id: 0, name: o.name || 'Anfitrião', ready: true, host: true }] };
+  NET.room = { code, mode: o.mode || '1x1', max: NET.modeMax(o.mode || '1x1'), level: o.level || 'sorteio', goal: o.goal || 10, st: 'lobby', players: [{ id: 0, name: NET.cleanName(o.name) || 'Anfitrião', ready: true, host: true }] };
   NET.room.players = NET.assignTeams(NET.room.players, NET.room.mode);
   S.on(m => {
     if (m.type === 'CLOSED') { NET.emit('error', { why: 'sinal', msg: 'conexão com o servidor de sala caiu' }); return; }
@@ -1620,7 +1636,7 @@ function hostMsg(L, m, rel) {
     const R = NET.room, deny = why => { L.sendNow({ t: 'deny', why }, true); setTimeout(() => L.close('recusado'), 300); };
     if (m.app !== NET.app.id || m.v !== NET.app.v || m.proto !== NET.app.proto) return deny('versao');
     if (R.st !== 'lobby') return deny('em_jogo'); if (R.players.length >= R.max) return deny('cheia');
-    L.pid = NR.nextId++; const p = { id: L.pid, name: String(m.name || 'Convidado').slice(0, 16), ready: false }; R.players.push(p);
+    L.pid = NR.nextId++; const p = { id: L.pid, name: NET.cleanName(m.name) || 'Convidado', ready: false }; R.players.push(p);
     R.players = NET.assignTeams(R.players, R.mode); L.send({ t: 'welcome', you: L.pid, room: roomPub() }, true); roomChanged(); NET.emit('join', p); return;
   }
   if (L.pid === undefined) return;
@@ -1635,7 +1651,7 @@ NET.join = (code, name) => new Promise(async (res, rej) => {
   const fail = e => { if (done) return; done = true; clearTimeout(to); NET.leave(true); rej(e); };
   const to = setTimeout(() => fail({ why: L.open ? 'sem_resposta' : L.answered ? 'rede' : 'mudo' }), NET.cfg.joinTimeout);
   S.on(m => { if (m.type === 'EXPIRE' && m.src === peer && !L.open) fail({ why: 'sala' }); else if (m.src === peer) L.signal(m); });
-  L.onopen = () => L.send({ t: 'hello', app: NET.app.id, v: NET.app.v, proto: NET.app.proto, name: name || 'Convidado' }, true);
+  L.onopen = () => L.send({ t: 'hello', app: NET.app.id, v: NET.app.v, proto: NET.app.proto, name: NET.cleanName(name) || 'Convidado' }, true);
   L.onclose = why => { if (!done) fail({ why: why === 'rede' || why === 'mudo' ? why : 'sala' }); else { NET.emit('hostLeft', why); } };
   L.onmsg = (m, rel) => {
     if (m.t === 'welcome') { done = true; clearTimeout(to); NET.me = m.you; NET.room = m.room; try { S.close(); } catch (e) {} NET.emit('room', NET.room); res(NET.room); return; }
@@ -2072,9 +2088,12 @@ D.sim = (mesa, balls, deg, pow, fx, max) => { const T = PL.prep(REG.table[mesa])
 K.MP = { up: { mira: 3, tempo: 3, calma: 3 }, taco: { id: 'mp', nome: 'Taco', forca: 1, mira: 0, efeito: 1, cor: '#C8D3E6' } };
 const MPX = K.mp = {};
 SAVE.mp = SAVE.mp || {};
-const NICK_A = ['Cometa', 'Quasar', 'Pulsar', 'Astro', 'Órbita', 'Eclipse', 'Foguete', 'Galáxia', 'Nébula', 'Lunar'], NICK_B = ['Veloz', 'Certeiro', 'Zen', 'Maluco', 'Ligeiro', 'Esperto', 'Bravo', 'Fera', 'Astuto', 'Craque'];   // até 16 letras (limite do nome na sala)
-K.mpNick = () => { if (!SAVE.mp.nick) { SAVE.mp.nick = pick(NICK_A) + ' ' + pick(NICK_B); K.persist(); } return SAVE.mp.nick; };
-K.mpNickNew = () => { let n; do { n = pick(NICK_A) + ' ' + pick(NICK_B); } while (n === SAVE.mp.nick); SAVE.mp.nick = n; K.persist(); return n; };
+const NICK_A = ['Cometa', 'Quasar', 'Pulsar', 'Astro', 'Órbita', 'Eclipse', 'Foguete', 'Galáxia', 'Nébula', 'Lunar'], NICK_B = ['Veloz', 'Certeiro', 'Zen', 'Maluco', 'Ligeiro', 'Esperto', 'Bravo', 'Fera', 'Astuto', 'Craque'];   // nomes sorteados da 1ª vez (cabem nos 20 caracteres da regra do nome)
+/* NOME DO JOGADOR (regra do Pedro, 2026-11-28): ele digita ao criar ou entrar na sala; só letras e números, até 3 palavras e 20 caracteres (K.net.cleanName). Fica no save local e já vem preenchido.
+ * Na 1ª vez já vem um nome sorteado, para trocar se quiser. Depois vale o que ele digitou, mesmo vazio (vazio = trava até digitar). */
+K.mpNick = () => { if (typeof SAVE.mp.nick !== 'string') { SAVE.mp.nick = pick(NICK_A) + ' ' + pick(NICK_B); K.persist(); } return K.net.cleanName(SAVE.mp.nick); };
+K.mpNickSet = v => { v = K.net.cleanName(v, true); if (v !== SAVE.mp.nick) { SAVE.mp.nick = v; K.persist(); } };
+K.net.nameBox.onchange = K.mpNickSet;
 /* o taco ativo da campanha (só o desenho) */
 K.mpCue = () => { K.cuesPrep(); const id = SAVE.game && SAVE.game.taco; return REG.cue[id] ? id : 'padrao'; };
 /* mesas do modo online: todas as das partidas dos planetas LANÇADOS, sem trava de campanha */
@@ -2164,21 +2183,29 @@ const voltar = (on, x) => UI.button({ x: x === undefined ? 8 : x, y: MH() - 24, 
 /* nome e desenho do taco ativo de um jogador */
 const cueDe = id => { K.cuesPrep(); return REG.cue[id] || REG.cue.padrao; };
 
+/* campo de nome: um botão cujo rótulo é o nome digitado; o toque abre o teclado (K.net.nameBox, <input> fora da tela). Sem nome, Criar/Entrar não seguem e o campo abre. */
+const campoNome = (x, y, w, h, pre) => UI.button({ x, y, w, h, label: '', noArrow: true, pre, on: () => { K.net.nameBox.set(SAVE.mp.nick || ''); K.net.nameBox.focus(); } });
+const campoTexto = (b, t) => { const NB = K.net.nameBox, foc = NB.focused(), v = SAVE.mp.nick || ''; b.c = foc ? P.lime : P.white; b.label = (b.pre || '') + (v || foc ? v + (foc && (t * 3 | 0) % 2 ? '_' : '') : 'toque e digite'); };
+K.mp.campo = null;
+const semNome = sc => { if (K.mpNick()) return false; sc.msg = 'Digite o seu nome (letras e números, até 3 palavras e 20 caracteres).'; K.net.nameBox.focus(); return true; };
+/* iOS só abre o teclado dentro do gesto do toque: o toque no campo foca na hora (o botão da fila roda depois) */
+addEventListener('pointerup', e => { const c = K.mp.campo; if (!c || K.tr.on) return; const p = K.toFB(e.clientX, e.clientY); if (p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h) { K.net.nameBox.set(SAVE.mp.nick || ''); K.net.nameBox.focus(); } }, true);
+
 /* ---------------------------------------------------------------- menu */
 K.defScene('mpmenu', {
   enter(a) { this.msg = (a && a.msg) || ''; this.busy = false; K.music('mapa'); K.mpNick(); const x = MW() / 2 - 80;
     UI.button({ x, y: 66, w: 160, h: 20, label: 'CRIAR SALA', on: () => this.criar() });
-    UI.button({ x, y: 92, w: 160, h: 20, label: 'ENTRAR COM CÓDIGO', on: () => { if (!this.busy) K.go('mpjoin'); } });
-    UI.button({ x: MW() / 2 + 28, y: 127, w: 66, h: 14, label: 'TROCAR', on: () => K.mpNickNew() });
+    UI.button({ x, y: 92, w: 160, h: 20, label: 'ENTRAR COM CÓDIGO', on: () => { if (!this.busy) { K.net.nameBox.blur(); K.go('mpjoin'); } } });
+    this.campo = K.mp.campo = campoNome(MW() / 2 - 96, 134, 192, 13); K.net.nameBox.onenter = () => this.criar();
     voltar(() => this.back()); UI.fsIcon(); UI.focus = 0; },
-  back() { if (!this.busy) K.go('titulo'); },
-  draw(g) { K.drawSpace(g, K.time); const cx = MW() / 2;
+  back() { if (!this.busy) { K.net.nameBox.blur(); K.mp.campo = null; K.go('titulo'); } },
+  draw(g) { K.drawSpace(g, K.time); const cx = MW() / 2; campoTexto(this.campo, K.time);
     K.txt(g, 'MULTIPLAYER', cx, 10, { al: 'c', c: P.gold, s: 2 }); K.txt(g, '1 contra 1 · sala privada · todas as mesas liberadas', cx, 32, { al: 'c', c: P.grey }); K.txt(g, 'atributos iguais para os dois · o taco é só o desenho', cx, 43, { al: 'c', c: P.grey });
-    K.panel(g, cx - 100, 120, 200, 42, {}); K.txt(g, 'SEU NOME', cx - 92, 125, { c: P.grey }); K.txt(g, SAVE.mp.nick, cx - 92, 137, { c: P.lime });
+    K.panel(g, cx - 100, 120, 200, 42, {}); K.txt(g, 'SEU NOME', cx - 92, 125, { c: P.grey });
     K.txt(g, 'taco: ' + cueDe(K.mpCue()).nome, cx - 92, 149, { c: P.dim });
     nota(g, this.msg || 'Precisa de internet. Vocês jogam ligados direto, sem servidor de jogo.', 170, this.msg ? P.pink : P.grey); },
   criar() {
-    if (this.busy) return; if (!K.net.supported()) { this.msg = NET_ERR.suporte; return; } this.busy = true; this.msg = '';
+    if (this.busy) return; if (semNome(this)) return; if (!K.net.supported()) { this.msg = NET_ERR.suporte; return; } K.net.nameBox.blur(); this.busy = true; this.msg = '';
     K.mp.rodada = 0; K.net.host({ name: K.mpNick(), mode: '1x1', level: SAVE.mp.mesa && K.mpMesa(SAVE.mp.mesa).id === SAVE.mp.mesa ? SAVE.mp.mesa : K.mpMesas()[0].id }).then(() => { this.busy = false; K.mp.meuPerfil(); K.go('mplobby'); }, e => { this.busy = false; this.msg = K.net.errMsg(e); });
   },
 });
@@ -2191,28 +2218,29 @@ K.defScene('mpjoin', {
   enter(a) { this.code = K.net.cleanCode((a && a.code) || K.net.pendingCode || ''); K.net.pendingCode = null; this.msg = ''; this.busy = false; K.music('mapa'); K.mpNick();
     const cols = 8, kw = 38, kh = 16, gx = 2, x0 = MW() / 2 - (cols * kw + (cols - 1) * gx) / 2, y0 = 72;
     LETRAS.concat(['APAGA']).forEach((ch, i) => UI.button({ x: x0 + (i % cols) * (kw + gx), y: y0 + ((i / cols) | 0) * (kh + gx), w: kw, h: kh, label: ch, c: ch === 'APAGA' ? P.pink : null, on: () => this.key(ch) }));
+    this.campo = K.mp.campo = campoNome(MW() / 2 - 100, 22, 200, 13, 'NOME: '); K.net.nameBox.onenter = () => this.entrar();
     UI.button({ x: MW() / 2 - 84, y: 150, w: 100, h: 18, label: 'ENTRAR', on: () => this.entrar() });
     UI.button({ x: MW() / 2 + 20, y: 150, w: 64, h: 18, label: '← VOLTAR', snd: 'ui_volta', on: () => this.back() });
     UI.fsIcon(); UI.focus = 0; },
-  back() { if (!this.busy) K.go('mpmenu'); },
+  back() { if (!this.busy) { K.net.nameBox.blur(); K.mp.campo = null; K.go('mpmenu'); } },
   key(ch) { if (this.busy) return; if (ch === 'APAGA') this.code = this.code.slice(0, -1); else if (this.code.length < 4 && K.net.CODE_A.includes(ch)) this.code += ch; this.msg = ''; },
   entrar() {
-    if (this.busy) return; if (this.code.length !== 4) { this.msg = NET_ERR.codigo; return; } if (!K.net.supported()) { this.msg = NET_ERR.suporte; return; }
+    if (this.busy) return; if (this.code.length !== 4) { this.msg = NET_ERR.codigo; return; } if (semNome(this)) return; K.net.nameBox.blur(); if (!K.net.supported()) { this.msg = NET_ERR.suporte; return; }
     this.busy = true; this.msg = ''; K.net.join(this.code, K.mpNick()).then(() => { this.busy = false; K.mp.meuPerfil(); K.go('mplobby'); }, e => { this.busy = false; this.msg = K.net.errMsg(e); });
   },
-  draw(g) { K.drawSpace(g, K.time); const cx = MW() / 2;
-    K.txt(g, 'ENTRAR NA SALA', cx, 8, { al: 'c', c: P.gold, s: 2 }); K.txt(g, this.busy ? 'conectando...' : 'código que o seu amigo mandou', cx, 28, { al: 'c', c: P.grey });
+  draw(g) { K.drawSpace(g, K.time); const cx = MW() / 2; campoTexto(this.campo, K.time);
+    K.txt(g, 'ENTRAR NA SALA', cx, 3, { al: 'c', c: P.gold, s: 2 });
     for (let i = 0; i < 4; i++) { const x = cx - 76 + i * 40, on = i === this.code.length && !this.busy && (K.time * 3 | 0) % 2; K.panel(g, x, 41, 32, 26, { line: on ? P.lime : undefined }); if (this.code[i]) K.txt(g, this.code[i], x + 16 - K.tw(this.code[i], 2) / 2, 47, { c: P.white, s: 2 }); }
-    nota(g, this.msg || (K.input.last === 'touch' ? 'Toque nas letras do código.' : 'Digite o código, ou cole o link, e aperte Enter.'), 176, this.msg ? P.pink : P.grey); },
+    nota(g, this.msg || (this.busy ? 'conectando...' : K.input.last === 'touch' ? 'Toque nas letras do código.' : 'Digite o código, ou cole o link, e aperte Enter.'), 176, this.msg ? P.pink : P.grey); },
 });
 /* teclado físico e colar na tela de código (antes do motor: W/A/S/D não podem mover o foco dos botões) */
 document.addEventListener('keydown', e => {
-  if (K.sceneName !== 'mpjoin' || !K.scene || K.tr.on) return; const sc = K.scene, k = e.key || '';
+  if (K.sceneName !== 'mpjoin' || !K.scene || K.tr.on || K.net.nameBox.focused()) return; const sc = K.scene, k = e.key || '';
   if (/^[a-zA-Z0-9]$/.test(k)) { sc.key(k.toUpperCase()); e.preventDefault(); e.stopPropagation(); }
   else if (k === 'Backspace') { sc.key('APAGA'); e.preventDefault(); e.stopPropagation(); }
   else if (k === 'Enter' && sc.code.length === 4) { sc.entrar(); e.preventDefault(); e.stopPropagation(); }
 }, true);
-document.addEventListener('paste', e => { if (K.sceneName !== 'mpjoin') return; let t = ''; try { t = e.clipboardData.getData('text') || ''; } catch (x) {} const m = /sala=([A-Za-z0-9]{4})/.exec(t); K.scene.code = K.net.cleanCode(m ? m[1] : t); e.preventDefault(); });
+document.addEventListener('paste', e => { if (K.sceneName !== 'mpjoin' || K.net.nameBox.focused()) return; let t = ''; try { t = e.clipboardData.getData('text') || ''; } catch (x) {} const m = /sala=([A-Za-z0-9]{4})/.exec(t); K.scene.code = K.net.cleanCode(m ? m[1] : t); e.preventDefault(); });
 
 /* ---------------------------------------------------------------- sala */
 const ART = {};   // prévia da mesa (cache por mesa)
