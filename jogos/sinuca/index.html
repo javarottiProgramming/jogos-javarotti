@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Sinuca Intergaláctica · v2.0.5</title>
+<title>Sinuca Intergaláctica · v2.0.6</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
   #stage { position: fixed; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; }
@@ -20,7 +20,7 @@
  * Motor JGK-16 — Javarotti Game Kit, família 16-bit (pixel art 2D, Mode 7, sampler estilo SNES). Nasceu na Sinuca Intergaláctica (2026-11-21).
  * O JGK é o coração do time de agentes Javarotti: aprende jogo após jogo e melhora o jeito de construir. */
 'use strict';
-const K = window.K = { version: '2.0.5', /* ÚNICO lugar da versão (regra 14): título, créditos e <title> leem daqui */ debug: window.__KDBG || {} };
+const K = window.K = { version: '2.0.6', /* ÚNICO lugar da versão (regra 14): título, créditos e <title> leem daqui */ debug: window.__KDBG || {} };
 const TAU = Math.PI * 2, DT = 1 / 60;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -1782,20 +1782,32 @@ K.defScene('creditos', {
 });
 /* SALA DE SOM (0.2.1, pedido do Pedro): só as músicas do jogo, um botão por música, com o que está tocando, o andamento e onde ela toca.
  * O teste de instrumento por instrumento saiu da tela (confundia); quem compõe usa `npm run ouvir`. */
-K.SOM_INFO = { abertura: 'Tela de título', mapa: 'Mapa da galáxia', partida: 'Partidas da Terra', final: 'Final no Disco Voador', loja: 'Loja',
-  vitoria: 'Jingle de vitória', derrota: 'Jingle de derrota', creditos: 'Créditos' };
+/* 2.0.6 (pedido do Pedro: "a sala de som quebrou com as músicas da Lua; separar por tema, com abas"): ABAS por tema. O jogo diz, em K.SOM_INFO (conteúdo),
+ * o nome, onde toca e a aba de cada música: { id: { nome, onde, aba } } (string = só "onde", formato antigo). Música sem aba cai em OUTRAS. As abas saem na ordem
+ * da 1ª música de cada uma; até K.SOM_MAX por aba (5 linhas de 2, sem encostar no painel TOCANDO). Q/E (X/Y do controle) trocam de aba, como na loja. */
+K.SOM_INFO = K.SOM_INFO || {}; K.SOM_MAX = 10;
+K.somInfo = n => { const i = K.SOM_INFO[n]; return typeof i === 'object' && i ? i : { onde: i || null }; };
+K.somAbas = () => { const ids = [...Object.keys(K.SOM_INFO).filter(n => REG.song[n]), ...Object.keys(REG.song).filter(n => !(n in K.SOM_INFO))], abas = [];
+  for (const n of ids) { const a = K.somInfo(n).aba || 'OUTRAS'; let t = abas.find(x => x.nome === a); if (!t) abas.push(t = { nome: a, songs: [] }); t.songs.push(n); } return abas; };
 K.defScene('som', {
-  enter() { const songs = Object.keys(REG.song), cols = 2, w = 150, h = 18, gx = 12, gy = 6, x0 = Math.round((W_() - cols * w - gx) / 2); let y0 = 34;
-    songs.forEach((n, i) => { const x = x0 + (i % cols) * (w + gx), y = y0 + Math.floor(i / cols) * (h + gy);
-      UI.button({ x, y, w, h, label: '', lbl: () => (K.audio.name === n ? '> ' : '') + (n === 'creditos' ? 'CRÉDITOS' : n === 'vitoria' ? 'VITÓRIA' : n.toUpperCase()), on: () => K.music(n, { restart: true }) }); });
+  enter() { this.ai = Math.max(0, K.somAbas().findIndex(a => a.songs.includes(K.audio.name))); this.build(); },
+  key(k) { if (k !== 'calm' && k !== 'spin') return; const n = K.somAbas().length; this.vai((this.ai + (k === 'spin' ? 1 : n - 1)) % n); },
+  vai(i) { this.ai = i; K.sfx('ui'); this.build('aba:' + i); },
+  build(keep) {
+    UI.clear(); const abas = K.somAbas(); this.ai = Math.min(this.ai | 0, abas.length - 1); const ab = abas[this.ai], tw = Math.min(80, Math.floor((W_() - 16 - 4 * (abas.length - 1)) / abas.length)), tx = Math.round((W_() - abas.length * tw - 4 * (abas.length - 1)) / 2);
+    abas.forEach((a, i) => UI.button({ key: 'aba:' + i, x: tx + i * (tw + 4), y: 26, w: tw, h: 14, label: a.nome, c: i === this.ai ? P.gold : P.grey, noArrow: true, hit: { x: tx + i * (tw + 4) - 2, y: 22, w: tw + 4, h: 21 }, on: () => this.vai(i) }));
+    const cols = 2, w = 150, h = 18, gx = 12, gy = 6, x0 = Math.round((W_() - cols * w - gx) / 2), y0 = 48; this.bt = [];
+    ab.songs.slice(0, K.SOM_MAX).forEach((n, i) => { const x = x0 + (i % cols) * (w + gx), y = y0 + Math.floor(i / cols) * (h + gy), nome = K.somInfo(n).nome || n.toUpperCase().replace(/_/g, ' ');
+      const b = UI.button({ key: 's:' + n, x, y, w, h, label: '', on: () => K.music(n, { restart: true }) }); Object.defineProperty(b, 'label', { get: () => (K.audio.name === n ? '> ' : '') + nome }); this.bt.push(b); });
     UI.button({ x: W_() - 84, y: H_() - 24, w: 76, h: 18, label: 'PARAR', on: () => K.music(null) });
-    backBtn('titulo'); UI.fsIcon(); UI.focus = 0;
-    for (const b of UI.btns) if (b.lbl) Object.defineProperty(b, 'label', { get: b.lbl }); },
+    backBtn('titulo'); UI.fsIcon(); const L = UI.list(), k = L.findIndex(b => b.key === keep), p = L.indexOf(this.bt[0]); UI.focus = k >= 0 ? k : p >= 0 ? p : 0; },
   back() { K.go('titulo'); },
   draw(g) { K.drawSpace(g, K.time); K.txt(g, 'SALA DE SOM', 8, 6, { c: P.gold, s: 2 }); const A = K.audio, n = A.name, sg = n && REG.song[n];
+    const abas = K.somAbas(), tw = Math.min(80, Math.floor((W_() - 16 - 4 * (abas.length - 1)) / abas.length)), tx = Math.round((W_() - abas.length * tw - 4 * (abas.length - 1)) / 2);
+    K.rect(g, tx - 2, 41, abas.length * (tw + 4), 1, P.line2); K.rect(g, tx + this.ai * (tw + 4), 41, tw, 2, P.gold);   // linha sob as abas, trecho dourado sob a aberta
     const y = H_() - 52; K.panel(g, 20, y, W_() - 40, 22);
     if (!A.c) K.txt(g, 'clique numa música para ouvir', W_() / 2, y + 7, { al: 'c', c: P.grey });
-    else if (sg) K.txt(g, 'TOCANDO: ' + (K.SOM_INFO[n] || n) + ' · ' + sg.bpm + ' BPM', W_() / 2, y + 7, { al: 'c', c: P.lime });
+    else if (sg) K.txt(g, 'TOCANDO: ' + (K.somInfo(n).onde || n) + ' · ' + sg.bpm + ' BPM', W_() / 2, y + 7, { al: 'c', c: P.lime });
     else K.txt(g, 'nenhuma música tocando', W_() / 2, y + 7, { al: 'c', c: P.grey });
     K.txt(g, 'FluidR3 GM SoundFont · CC BY 3.0', W_() / 2, H_() - 22, { al: 'c', c: P.dim }); },
 });
@@ -2895,7 +2907,9 @@ K.defExplica('disco', [
 }
 {
 /*==CONTENT:retratos==  DONO: ilustrador. Retratos 48×48, 2 quadros (0 = boca fechada, 1 = falando). Ids fixos (contrato): heroi narrador zyx glub orion patroc apresentadora.
- * K.defPortrait(id, { w: 48, h: 48, frames: 2, voz?: {inst, nota, var}, draw(g, f, w, h) }).
+ * K.defPortrait(id, { w: 48, h: 48, frames: 2, rosto?: linha, voz?: {inst, nota, var}, draw(g, f, w, h) }).
+ * rosto (2.0.6, OBRIGATÓRIO em todo rival): linha do CENTRO do rosto (metade entre os olhos e a boca). A grade do planeta recorta o rosto 1:1 em volta dela;
+ * sem isso o recorte pega o meio do retrato e mostra só os olhos. Personagem novo: medir no retrato ampliado e conferir a captura da grade (npm test exige o campo).
  * Método: cada retrato é montado em um buffer de pixels por FORMAS (elipses, caixas, polígonos). Cada forma é pintada com uma rampa de 4 tons (luz, base, sombra, contorno):
  * luz de cima e da esquerda (faixa de 2 px no canto superior esquerdo), sombra no canto inferior direito, contorno no tom mais escuro da própria cor. Sem pontilhado, sem ruído.
  * Na partida o motor recorta a faixa y=10..28 (olhos e traço marcante de cada um ficam nela). */
@@ -3099,11 +3113,11 @@ K.defExplica('disco', [
   const mk = fn => (g, f) => { const c = Cv(); fn(c, f); const px = c.px; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = px[y * W + x]; if (v) { g.fillStyle = v; g.fillRect(x, y, 1, 1); } } };
   K.defPortrait('heroi', { w: 48, h: 48, frames: 2, voz: { inst: 'quadrada', nota: 'c5', var: 2 }, draw: mk(heroi) });
   K.defPortrait('narrador', { w: 48, h: 48, frames: 2, voz: { inst: 'lead_grave', nota: 'g3', var: 1 }, draw: mk(narrador) });
-  K.defPortrait('zyx', { w: 48, h: 48, frames: 2, draw: mk(zyx) });
-  K.defPortrait('glub', { w: 48, h: 48, frames: 2, draw: mk(glub) });
-  K.defPortrait('orion', { w: 48, h: 48, frames: 2, draw: mk(orion) });
-  K.defPortrait('patroc', { w: 48, h: 48, frames: 2, draw: mk(patroc) });
-  K.defPortrait('apresentadora', { w: 48, h: 48, frames: 2, draw: mk(apresentadora) });
+  K.defPortrait('zyx', { w: 48, h: 48, frames: 2, rosto: 20, draw: mk(zyx) });
+  K.defPortrait('glub', { w: 48, h: 48, frames: 2, rosto: 20, draw: mk(glub) });
+  K.defPortrait('orion', { w: 48, h: 48, frames: 2, rosto: 20, draw: mk(orion) });
+  K.defPortrait('patroc', { w: 48, h: 48, frames: 2, rosto: 20, draw: mk(patroc) });
+  K.defPortrait('apresentadora', { w: 48, h: 48, frames: 2, rosto: 20, draw: mk(apresentadora) });
 
   /* ================================================================================================================ LUA (2.0): 7 rivais do condomínio lunar
    * Traço marcante de cada um na faixa y 10–28 (a que a partida recorta): lente ciano (Tião), orelhas de ponta rosa (Coelho), bigode e óculos no capacete (Valdir),
@@ -3290,13 +3304,13 @@ K.defExplica('disco', [
     else { c.paint(rbox(19, 31, 31, 37, 2), R('#4A1038', '#4A1038', '#4A1038', '#1A0620'), { flat: true }); c.rect(20, 31, 10, 2, '#F4F8FF'); c.rect(22, 36, 6, 1, '#E0506E'); }
   }
 
-  K.defPortrait('tiao', { w: 48, h: 48, frames: 2, draw: mk(tiao) });
-  K.defPortrait('coelho', { w: 48, h: 48, frames: 2, draw: mk(coelho) });
-  K.defPortrait('valdir', { w: 48, h: 48, frames: 2, draw: mk(valdir) });
-  K.defPortrait('impacto', { w: 48, h: 48, frames: 2, draw: mk(impacto) });
-  K.defPortrait('ladob', { w: 48, h: 48, frames: 2, draw: mk(ladob) });
-  K.defPortrait('mare', { w: 48, h: 48, frames: 2, draw: mk(mare) });
-  K.defPortrait('sindico', { w: 48, h: 48, frames: 2, draw: mk(sindico) });
+  K.defPortrait('tiao', { w: 48, h: 48, frames: 2, rosto: 22, draw: mk(tiao) });
+  K.defPortrait('coelho', { w: 48, h: 48, frames: 2, rosto: 26, draw: mk(coelho) });
+  K.defPortrait('valdir', { w: 48, h: 48, frames: 2, rosto: 27, draw: mk(valdir) });
+  K.defPortrait('impacto', { w: 48, h: 48, frames: 2, rosto: 25, draw: mk(impacto) });
+  K.defPortrait('ladob', { w: 48, h: 48, frames: 2, rosto: 27, draw: mk(ladob) });
+  K.defPortrait('mare', { w: 48, h: 48, frames: 2, rosto: 26, draw: mk(mare) });
+  K.defPortrait('sindico', { w: 48, h: 48, frames: 2, rosto: 26, draw: mk(sindico) });
 })();
 
 }
@@ -3445,7 +3459,7 @@ K.defScene('titulo', {
     K.panel(g, rx, ry, rw, ZSUB, { line: P.line, line2: P.line2, bg: P.night, a: 1 });   // 0.3.3: box mais alto: o acento do Á e as letras ficam DENTRO, centrados
     K.txt(g, 'INTERGALÁCTICA', rx + rw / 2, ry + 4, { al: 'c', c: '#F4F8FF', s: 2, o: '#1C8FB8' });
     if (!this.on) {
-      K.txt(g, '★ GALÁXIA DE TACO · TEMPORADA 1 ★', W / 2, 124, { al: 'c', c: P.gold });
+      K.txt(g, '★ GALÁXIA DE TACO · TEMPORADA ' + K.temporada() + ' ★', W / 2, 124, { al: 'c', c: P.gold });   // 2.0.6: a temporada sai dos planetas lançados (a Lua deixou o "1" esquecido)
       if ((t * 2 | 0) % 2) { K.panel(g, W / 2 - 66, 140, 132, 16, { line: P.lime, line2: P.lime2, a: 1 }); K.txt(g, K.input.last === 'touch' || navigator.maxTouchPoints > 0 ? 'TOQUE PARA COMEÇAR' : 'APERTE ENTER', W / 2, 144, { al: 'c', c: P.white }); }
     }
     K.txt(g, 'v' + K.version, Zw() - 4, Zh() - 11, { al: 'r', c: P.grey });
@@ -3601,12 +3615,24 @@ K.defScene('mapa', {
   },
 });
 
+/* Temporada do reality = número de planetas lançados (sem "em breve"). Planeta novo lançado sobe a temporada da tela de título sozinho (2.0.6, achado do Pedro). */
+K.temporada = () => K.planets().filter(pl => !pl.emBreve).length;
+
 /* ====================================================================== PLANETA (grade do programa) */
 const ZRY = 48, ZRP = 29;   // botão de 18 px com folga de 11 px: a dica de botão desabilitado (do motor) cai nessa folga
-/* 2.0 (E7): planeta com mais de 5 partidas (a Lua tem 7) usa linhas COMPACTAS: cartão de 18 px, passo de 20, rosto 24×16 e prêmio numa linha só. Até 5 partidas nada muda. */
-K.planetaLinhas = pl => pl.partidas.length <= 5 ? { y0: ZRY, passo: ZRP, h: 26, bt: 18, bty: 3, compacto: false, bx: 74, bw: 196, px: 276, pw: 92 } : { y0: ZRY, passo: Math.max(19, Math.min(20, Math.floor(130 / (pl.partidas.length - 1)))), h: 18, bt: 18, bty: 0, compacto: true, bx: 74, bw: 224, px: 306, pw: 62 };
-function Zface(g, id, x, y, w, h, f) {   // recorta o rosto do retrato 48×48 (centro, um pouco acima) sem redimensionar
-  const fr = K.sprFrames(id); if (!fr) return false; const cv = fr[f % fr.length], cw = Math.min(w, cv.width), ch = Math.min(h, cv.height), sx = Math.max(0, (cv.width - cw) >> 1), sy = Math.max(0, ((cv.height - ch) >> 1) - 4); g.drawImage(cv, sx, sy, cw, ch, x, y, cw, ch); return true;
+/* 2.0 (E7): planeta com mais de 5 partidas (a Lua tem 7) usa linhas COMPACTAS, com prêmio numa linha só. Até 5 partidas nada muda.
+ * 2.0.6: a linha compacta é calculada pelo espaço livre entre a descrição (começa em y 22 e termina em y 40) e o VOLTAR (y 192): com 7 partidas, passo 21, linha 20 e rosto 30×18. */
+const ZCY = 44, ZCFIM = 190;
+K.planetaLinhas = pl => { const n = pl.partidas.length; if (n <= 5) return { y0: ZRY, passo: ZRP, h: 26, bt: 18, bty: 3, compacto: false, fx: 33, fw: 28, fh: 24, bx: 74, bw: 196, px: 276, pw: 92 };
+  const passo = Math.floor((ZCFIM - ZCY + 1) / n), h = passo - 1; return { y0: ZCY, passo, h, bt: Math.min(18, h), bty: Math.max(0, (h - 18) >> 1), compacto: true, fx: 31, fw: 30, fh: h - 2, bx: 74, bw: 224, px: 306, pw: 62 }; };
+/* Rosto do rival na grade (2.0.6, achado do Pedro): o rosto INTEIRO (olhos, nariz e boca), NÍTIDO (1:1, sem reduzir: redução borra o pixel art) e centrado na linha
+ * `rosto` que cada retrato declara (31-retratos.js). Antes o recorte era centrado no meio do retrato: na moldura baixa da Lua só os olhos cabiam (o mesmo erro que a
+ * 0.3.5 corrigiu no rosto da partida). Planeta novo: todo rival declara `rosto`, a moldura tem pelo menos 16 linhas, e o `npm test` confere os dois em todos os planetas. */
+K.faceJanela = (cv, w, h, cy) => { const cw = Math.min(w, cv.width), ch = Math.min(h, cv.height), c = cy == null ? 20 : cy;
+  return { sx: (cv.width - cw) >> 1, sy: Math.max(0, Math.min(cv.height - ch, Math.round(c - ch / 2))), cw, ch }; };
+function Zface(g, id, x, y, w, h, f) {
+  const fr = K.sprFrames(id); if (!fr) return false; const cv = fr[f % fr.length], j = K.faceJanela(cv, w, h, (REG.portrait[id] || {}).rosto);
+  g.drawImage(cv, j.sx, j.sy, j.cw, j.ch, x + ((w - j.cw) >> 1), y + ((h - j.ch) >> 1), j.cw, j.ch); return true;
 }
 K.defScene('planeta', {
   enter(a) {
@@ -3627,7 +3653,7 @@ K.defScene('planeta', {
     const n = pl.partidas.filter(p => SAVE.game.vencidas[p.id]).length, pr = 'PARTIDAS ' + n + '/' + pl.partidas.length, w = K.tw(pr) + 12, hard = K.dif() === K.DIFS.desafio;
     Zchip(g, W - 24 - w, 4, w, pr, n === pl.partidas.length ? P.gold : P.white); const dn = K.dif().nome, w2 = K.tw(dn) + 12; Zchip(g, W - 24 - w - 4 - w2, 4, w2, dn, hard ? P.pink : P.gold, hard ? P.pink : P.line2);
     const lin = K.planetaLinhas(pl);
-    if (pl.desc) K.wrap(pl.desc, 340).slice(0, 2).forEach((l, i) => K.txt(g, l, 8, (lin.compacto ? 24 : 26) + i * (lin.compacto ? 9 : 10), { c: P.grey }));   // lista compacta: descrição 2 px acima, para a 2ª linha não encostar na 1ª partida
+    if (pl.desc) K.wrap(pl.desc, 340).slice(0, 2).forEach((l, i) => K.txt(g, l, 8, (lin.compacto ? 22 : 26) + i * (lin.compacto ? 9 : 10), { c: P.grey }));   // lista compacta: descrição 2 px acima, para a 2ª linha não encostar na 1ª partida
     pl.partidas.forEach((p, i) => {
       const y = lin.y0 + i * lin.passo, ok = SAVE.game.vencidas[p.id], prev = pl.partidas[i - 1], lock = prev && !SAVE.game.vencidas[prev.id], hot = cur === this.bt[i], now = !ok && !lock;
       /* número do episódio */
@@ -3635,12 +3661,12 @@ K.defScene('planeta', {
       K.panel(g, 8, y, 18, hh, { line: ok ? P.gold : now ? P.lime : P.dim, line2: P.ink, a: 1 }); K.txt(g, String(i + 1), 17, y + (hh - 7 >> 1), { al: 'c', c: ok ? P.gold : now ? P.lime : P.grey });
       /* partida da vez (a próxima a jogar): faixa verde na borda esquerda, mesmo sem foco */
       if (now) K.rect(g, 4, y + 1, 2, hh - 2, P.lime);
-      /* rosto do rival (recorte 28×24; compacto 30×16) em moldura */
-      K.rect(g, 30, y, 32, hh, fl); K.rect(g, 31, y + 1, 30, hh - 2, P.ink); Zface(g, p.rival, lin.compacto ? 31 : 33, y + 1, lin.compacto ? 30 : 28, lin.compacto ? 16 : 24, hot && !lock ? (K.time * 4 | 0) % 2 : 0);
+      /* rosto do rival em moldura (fx/fw/fh de K.planetaLinhas: 28×24; compacto 30×16 com o rosto INTEIRO reduzido) */
+      K.rect(g, 30, y, 32, hh, fl); K.rect(g, 31, y + 1, 30, hh - 2, P.ink); Zface(g, p.rival, lin.fx, y + 1, lin.fw, lin.fh, hot && !lock ? (K.time * 4 | 0) % 2 : 0);
       if (lock) { g.globalAlpha = .7; K.rect(g, 31, y + 1, 30, hh - 2, P.ink); g.globalAlpha = 1; g.drawImage(Zlock(), 41, y + (hh - 12 >> 1)); }
       /* prêmio */
       const pw = lin.pw, px = lin.px, val = '+' + Math.round((p.premio || 0) * K.dif().premio) + ' ◆'; K.panel(g, px, y, pw, hh, { line: lock ? P.dim : now ? P.lime2 : P.line2, line2: P.ink, a: 1 });
-      if (lin.compacto) { K.txt(g, val, px + 6, y + 6, { c: lock ? P.grey : P.lime }); if (ok) g.drawImage(Zstar(), px + pw - 15, y + 4); }   // feita: estrela dourada no lugar da palavra (a faixa do prêmio ficou estreita para o nome do botão caber)
+      if (lin.compacto) { K.txt(g, val, px + 6, y + (hh - 7 >> 1), { c: lock ? P.grey : P.lime }); if (ok) g.drawImage(Zstar(), px + pw - 15, y + (hh - 11 >> 1)); }   // feita: estrela dourada no lugar da palavra (a faixa do prêmio ficou estreita para o nome do botão caber)
       else { K.txt(g, 'PRÊMIO', px + 6, y + 3, { c: P.grey }); K.txt(g, val, px + 6, y + 14, { c: lock ? P.grey : P.lime }); if (ok) K.txt(g, 'FEITO', px + pw - 6, y + 3, { al: 'r', c: P.gold }); }
     });
     /* lista compacta: o motivo do botão trancado fica embaixo (o do motor cairia em cima da linha seguinte, que está a 1 px) */
@@ -4127,6 +4153,17 @@ const sq = a => a.map(([m, l]) => (m === null ? '-' : typeof m === 'number' ? nn
     { inst: 'baixo_dedo', vol: .18, gate: .9, pat: SEQ.map((c, i) => i === 7 ? sq([[CH[c].r, 8], [null, 24]]) : sq([[CH[c].r, 8], [null, 4], [CH[c].r, 4], [CH[c].r + 7, 8], [null, 4], [CH[c].r, 4]])).join(' | ') },
     { inst: 'sinos', vol: .35, pan: .4, gate: .6, echo: .8, pat: SEQ.map((c, i) => i === 3 ? 'e6:4 -:28' : i === 7 ? 'g#6:4 -:28' : '-:32').join(' | ') } ]) });
 }
+
+/* SALA DE SOM (2.0.6, pedido do Pedro: abas por tema): nome legível, onde toca e a ABA de cada música. Música nova SEM entrada aqui falha o `npm test`.
+ * Planeta novo = aba nova (o nome do planeta); as abas aparecem na ordem da 1ª música de cada uma. Até 10 músicas por aba (5 linhas de 2). */
+K.SOM_INFO = {
+  abertura: { nome: 'ABERTURA', onde: 'Tela de título', aba: 'GERAL' }, mapa: { nome: 'MAPA', onde: 'Mapa da galáxia', aba: 'GERAL' },
+  partida: { nome: 'PARTIDA', onde: 'Partidas da Terra', aba: 'TERRA' }, final: { nome: 'DISCO VOADOR', onde: 'Final no Disco Voador', aba: 'TERRA' },
+  loja: { nome: 'LOJA', onde: 'Loja', aba: 'GERAL' }, vitoria: { nome: 'VITÓRIA', onde: 'Jingle de vitória', aba: 'GERAL' },
+  derrota: { nome: 'DERROTA', onde: 'Jingle de derrota', aba: 'GERAL' }, creditos: { nome: 'CRÉDITOS', onde: 'Créditos', aba: 'GERAL' },
+  lua_historia: { nome: 'CHEGADA', onde: 'História da Lua', aba: 'LUA' }, lua: { nome: 'PARTIDA', onde: 'Partidas da Lua', aba: 'LUA' },
+  lado_b: { nome: 'LADO B', onde: 'Mesa de Som do DJ Lado B', aba: 'LUA' }, assembleia: { nome: 'ASSEMBLEIA', onde: 'Final na Assembleia', aba: 'LUA' },
+};
 
 }
 {
