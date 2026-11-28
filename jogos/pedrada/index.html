@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="mobile-web-app-capable" content="yes">
-<title>Pedrada de Palito 1.2.1</title>
+<title>Pedrada de Palito 1.2.2</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Permanent+Marker&family=Patrick+Hand&display=swap" rel="stylesheet">
@@ -23,7 +23,7 @@ html,body{height:100%;margin:0;background:#14142B;overflow:hidden;-webkit-user-s
 <script>
 /*==ENGINE:core==  núcleo: utilitários, canvas, loop de passo fixo, cenas, transições, save. (motor JGK-FPS — Javarotti Game Kit, módulos de gênero em primeira pessoa) */
 'use strict';
-const K = window.K = { id: 'pedrada' /* 1.2.0: identidade do jogo (sala online, save) */, version: '1.2.1', /* suba a cada rodada de correções: título, créditos e <title> leem daqui */ debug: window.__KDBG || {} };
+const K = window.K = { id: 'pedrada' /* 1.2.0: identidade do jogo (sala online, save) */, version: '1.2.2', /* suba a cada rodada de correções: título, créditos e <title> leem daqui */ debug: window.__KDBG || {} };
 const $ = id => document.getElementById(id);
 const TAU = Math.PI * 2, VH = 540, DT = 1 / 120;
 let VW = 960, PR = 1;
@@ -1737,6 +1737,22 @@ NET.app = { id: K.id || 'jgk', v: K.version, proto: 1 };
 NET.CODE_A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   /* sem 0/O/1/I/L */
 NET.newCode = () => { let s = ''; for (let i = 0; i < 4; i++) s += NET.CODE_A[(Math.random() * NET.CODE_A.length) | 0]; return s; };
 NET.cleanCode = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1').split('').filter(ch => NET.CODE_A.includes(ch)).join('').slice(0, 4);
+/* NOME DO JOGADOR (regra do Pedro, 2026-11-28): digitado pelo próprio jogador ao criar ou entrar na sala (nunca sorteado), SÓ letras e números, no máximo 3 palavras e 20 caracteres.
+ * K.net.cleanName(s, digitando): limpa o texto (digitando=true mantém o espaço do fim para a próxima palavra); K.net.nameOk(s): tem nome? O anfitrião limpa de novo o nome que chega do convidado.
+ * K.net.nameBox: <input> de verdade fora da tela (abre o teclado do celular); o jogo desenha o campo e chama focus() no toque. O jogo guarda o nome no save local (SAVE.mp.nick) e já preenche da próxima vez. */
+NET.NAME_MAX = 20; NET.NAME_WORDS = 3;
+NET.cleanName = (s, typing) => { let t = String(s == null ? '' : s).replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').replace(/^ /, ''); t = t.split(' ').slice(0, NET.NAME_WORDS).join(' ').slice(0, NET.NAME_MAX); return typing ? t : t.trim(); };
+NET.nameOk = s => NET.cleanName(s).length > 0;
+const NB = NET.nameBox = { el: null, value: '', onchange: null, onenter: null };
+NB.ensure = () => { if (NB.el) return NB.el; const el = NB.el = document.createElement('input'); el.type = 'text'; el.autocomplete = 'off'; el.spellcheck = false; el.autocapitalize = 'words'; el.setAttribute('aria-label', 'Seu nome');
+  el.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;margin:0;font-size:16px;z-index:-1';
+  el.addEventListener('input', () => { const v = NET.cleanName(el.value, true); if (v !== el.value) el.value = v; NB.value = v; if (NB.onchange) NB.onchange(v); });
+  el.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); el.blur(); if (NB.onenter) NB.onenter(); } else if (e.key === 'Escape') el.blur(); });
+  el.addEventListener('keyup', e => e.stopPropagation()); document.body.appendChild(el); return el; };
+NB.set = v => { NB.value = NET.cleanName(v, true); if (NB.el) NB.el.value = NB.value; };
+NB.focus = () => { const el = NB.ensure(); el.value = NB.value; try { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} };
+NB.blur = () => { if (NB.el) NB.el.blur(); };
+NB.focused = () => !!NB.el && document.activeElement === NB.el;
 NET.peerId = code => NET.app.id + String(NET.app.v).split('.').slice(0, 2).join('') + '-' + code;
 NET.room = null; NET.role = null; NET.me = -1;
 const NR = { S: null, links: {}, host: null, nextId: 1, pingT: 0 };
@@ -1751,7 +1767,7 @@ NET.host = async o => {
   for (let i = 0; i < 6 && !S; i++) { code = NET.newCode(); try { S = await NET.signal(NET.peerId(code)); } catch (e) { if (e.why !== 'id') throw e; } }
   if (!S) throw { why: 'sinal', msg: 'não achei código livre' };
   NR.S = S; NR.links = {}; NR.nextId = 1; NET.role = 'host'; NET.me = 0; NET.active = true;
-  NET.room = { code, mode: o.mode || '1x1', max: NET.modeMax(o.mode || '1x1'), level: o.level || 'sorteio', goal: o.goal || 10, st: 'lobby', players: [{ id: 0, name: o.name || 'Anfitrião', ready: true, host: true }] };
+  NET.room = { code, mode: o.mode || '1x1', max: NET.modeMax(o.mode || '1x1'), level: o.level || 'sorteio', goal: o.goal || 10, st: 'lobby', players: [{ id: 0, name: NET.cleanName(o.name) || 'Anfitrião', ready: true, host: true }] };
   NET.room.players = NET.assignTeams(NET.room.players, NET.room.mode);
   S.on(m => {
     if (m.type === 'CLOSED') { NET.emit('error', { why: 'sinal', msg: 'conexão com o servidor de sala caiu' }); return; }
@@ -1766,7 +1782,7 @@ function hostMsg(L, m, rel) {
     const R = NET.room, deny = why => { L.sendNow({ t: 'deny', why }, true); setTimeout(() => L.close('recusado'), 300); };
     if (m.app !== NET.app.id || m.v !== NET.app.v || m.proto !== NET.app.proto) return deny('versao');
     if (R.st !== 'lobby') return deny('em_jogo'); if (R.players.length >= R.max) return deny('cheia');
-    L.pid = NR.nextId++; const p = { id: L.pid, name: String(m.name || 'Convidado').slice(0, 16), ready: false }; R.players.push(p);
+    L.pid = NR.nextId++; const p = { id: L.pid, name: NET.cleanName(m.name) || 'Convidado', ready: false }; R.players.push(p);
     R.players = NET.assignTeams(R.players, R.mode); L.send({ t: 'welcome', you: L.pid, room: roomPub() }, true); roomChanged(); NET.emit('join', p); return;
   }
   if (L.pid === undefined) return;
@@ -1781,7 +1797,7 @@ NET.join = (code, name) => new Promise(async (res, rej) => {
   const fail = e => { if (done) return; done = true; clearTimeout(to); NET.leave(true); rej(e); };
   const to = setTimeout(() => fail({ why: L.open ? 'sem_resposta' : L.answered ? 'rede' : 'mudo' }), NET.cfg.joinTimeout);
   S.on(m => { if (m.type === 'EXPIRE' && m.src === peer && !L.open) fail({ why: 'sala' }); else if (m.src === peer) L.signal(m); });
-  L.onopen = () => L.send({ t: 'hello', app: NET.app.id, v: NET.app.v, proto: NET.app.proto, name: name || 'Convidado' }, true);
+  L.onopen = () => L.send({ t: 'hello', app: NET.app.id, v: NET.app.v, proto: NET.app.proto, name: NET.cleanName(name) || 'Convidado' }, true);
   L.onclose = why => { if (!done) fail({ why: why === 'rede' || why === 'mudo' ? why : 'sala' }); else { NET.emit('hostLeft', why); } };
   L.onmsg = (m, rel) => {
     if (m.t === 'welcome') { done = true; clearTimeout(to); NET.me = m.you; NET.room = m.room; try { S.close(); } catch (e) {} NET.emit('room', NET.room); res(NET.room); return; }
@@ -2215,9 +2231,24 @@ K.debug.netState = () => { const G = K.G, M = G && G.mp; return { role: K.net.ro
  * Link de convite: ?sala=K7QX abre direto a tela de entrar (o jogador toca em "Entrar": o gesto também libera o áudio).
  * Mensagens de erro em português claro (rede bloqueada sem TURN, sala cheia, versão diferente...). UI de papel + tinta (regra f); nada atrás dos botões (regra c). */
 SAVE.mp = SAVE.mp || {};
+/* NOME DO JOGADOR (regra do Pedro, 2026-11-28): digitado por ele ao criar ou entrar na sala (a 1ª vez já vem um nome sorteado preenchido, que ele pode trocar). Só letras e números, até 3 palavras e 20 caracteres (K.net.cleanName).
+ * Fica no save local (SAVE.mp.nick) e já vem preenchido da próxima vez. Com o campo vazio, Criar sala e Entrar ficam travados e o campo é focado. */
 const NICK_A = ['Palito', 'Rabisco', 'Lápis', 'Clipe', 'Grampo', 'Régua', 'Borracha', 'Giz', 'Tampinha', 'Pincel'], NICK_B = ['Veloz', 'Bravo', 'Ligeiro', 'Certeiro', 'Ninja', 'Esperto', 'Valente', 'Maluco', 'Sorrateiro', 'Fera'];
-K.mpNick = () => { if (!SAVE.mp.nick) { SAVE.mp.nick = pick(NICK_A) + ' ' + pick(NICK_B); K.persist(); } return SAVE.mp.nick; };
-K.mpNickNew = () => { let n; do { n = pick(NICK_A) + ' ' + pick(NICK_B); } while (n === SAVE.mp.nick); SAVE.mp.nick = n; K.persist(); return n; };
+/* 1ª vez: um nome sorteado já vem preenchido (o jogador troca se quiser). Depois vale o que ele digitou, mesmo vazio (vazio = trava até digitar). */
+K.mpNick = () => { if (typeof SAVE.mp.nick !== 'string') { SAVE.mp.nick = pick(NICK_A) + ' ' + pick(NICK_B); K.persist(); } return K.net.cleanName(SAVE.mp.nick); };
+K.mpNickSet = v => { v = K.net.cleanName(v, true); if (v !== SAVE.mp.nick) { SAVE.mp.nick = v; K.persist(); } };
+K.net.nameBox.onchange = K.mpNickSet;
+/* campo de nome: o texto é desenhado aqui; o toque abre o teclado (K.net.nameBox, <input> fora da tela). A ação roda no pointerup, dentro do gesto do toque. */
+K.mpNameField = (c, x, y, w, h, t) => {
+  const NB = K.net.nameBox, foc = NB.focused(), v = SAVE.mp.nick || '';
+  UI.hot('nick', x, y, w, h, () => { NB.set(SAVE.mp.nick || ''); NB.focus(); }, { pad: 4 });
+  K.panel(c, x, y, w, h, { r: 12, lip: 4, fill: foc ? '#FFF6C9' : undefined });
+  K.text(c, 'Seu nome:', x + 16, y + h / 2 + 2, { size: 19, color: PAL.ink2, font: 'hand', sw: 0, base: 'middle' });
+  const tx = x + 108, caret = foc && Math.sin(t * 7) > 0 ? '|' : '';
+  if (v || foc) K.text(c, v + caret, tx, y + h / 2 + 3, { size: 24, color: PAL.blue2, font: 'hand', sw: 0, base: 'middle', maxW: w - 124 });
+  else K.text(c, 'toque e digite', tx, y + h / 2 + 3, { size: 20, color: PAL.ink2, font: 'hand', sw: 0, base: 'middle', alpha: .6 });
+};
+K.mpNeedName = sc => { if (K.mpNick()) return false; sc.msg = 'Digite o seu nome para jogar (letras e números, até 3 palavras e 20 caracteres).'; K.net.nameBox.focus(); return true; };
 const NET_ERR = {
   sala: 'Sala não encontrada. Confira o código (ou a sala já fechou).', cheia: 'Essa sala já está cheia.', em_jogo: 'A partida dessa sala já começou.',
   versao: 'Versões diferentes do jogo: os dois precisam da mesma versão (esta é a v' + K.version + ').', codigo: 'O código tem 4 letras.',
@@ -2237,40 +2268,39 @@ const sT2 = () => VIEW.safeT, sB2 = () => VIEW.safeB;
 
 /* ---------------------------------------------------------------- menu */
 K.defScene('mpmenu', {
-  enter(a) { this.t = 0; this.msg = (a && a.msg) || ''; this.busy = false; K.music('titulo'); K.mpNick(); },
+  enter(a) { this.t = 0; this.msg = (a && a.msg) || ''; this.busy = false; K.music('titulo'); K.mpNick(); K.net.nameBox.onenter = () => this.create(); },
   update(dt) { this.t += dt; },
-  back() { if (!this.busy) K.go('title'); },
+  back() { if (!this.busy) { K.net.nameBox.blur(); K.go('title'); } },
   draw(c) {
     K.paperBg(c, this.t); const cx = VW / 2, bw = Math.min(360, VW - 160), x = cx - bw / 2;
     mpTitle(c, 'MULTIPLAYER', sT2() + 70); K.text(c, 'Mata-mata 1 contra 1 · sala privada', cx, sT2() + 108, { size: 24, align: 'center', color: PAL.ink, font: 'hand', sw: 0 });
-    K.panel(c, x, sT2() + 124, bw, 64, { r: 12, lip: 4 }); K.text(c, 'Seu nome:', x + 16, sT2() + 162, { size: 19, color: PAL.ink2, font: 'hand', sw: 0 });
-    K.text(c, SAVE.mp.nick, x + 108, sT2() + 163, { size: 24, color: PAL.blue2, font: 'hand', sw: 0, maxW: bw - 220 });
-    K.ui.button(c, 'nick', x + bw - 104, sT2() + 130, 92, 52, 'Trocar', () => K.mpNickNew(), { kind: 'ghost', size: 19 });
+    K.mpNameField(c, x, sT2() + 124, bw, 64, this.t);
     const y0 = sT2() + 206;
     K.ui.button(c, 'criar', x, y0, bw, 70, this.busy ? 'Criando...' : 'Criar sala', () => this.create(), { def: true, size: 32 });
-    K.ui.button(c, 'entrar', x, y0 + 86, bw, 60, 'Entrar com código', () => { if (!this.busy) K.go('mpjoin', null, { kind: 'fade' }); }, { kind: 'blue', size: 26 });
+    K.ui.button(c, 'entrar', x, y0 + 86, bw, 60, 'Entrar com código', () => { if (!this.busy) { K.net.nameBox.blur(); K.go('mpjoin', null, { kind: 'fade' }); } }, { kind: 'blue', size: 26 });
     K.ui.button(c, 'voltar', x, y0 + 162, bw, 50, 'Voltar', () => this.back(), { kind: 'ghost', back: true, size: 22 });
     if (this.msg) mpNote(c, this.msg, y0 + 238, PAL.red2); else mpNote(c, 'Precisa de internet. Vocês jogam conectados direto, sem servidor de jogo.', y0 + 238);
   },
   create() {
-    if (this.busy) return; if (!K.net.supported()) { this.msg = NET_ERR.suporte; return; } this.busy = true; this.msg = '';
+    if (this.busy) return; if (K.mpNeedName(this)) return; if (!K.net.supported()) { this.msg = NET_ERR.suporte; return; } K.net.nameBox.blur(); this.busy = true; this.msg = '';
     K.net.host({ name: K.mpNick(), mode: '1x1', level: SAVE.mp.level || 'sorteio', goal: SAVE.mp.goal || 10 }).then(() => { this.busy = false; K.go('mplobby', null, { kind: 'fade' }); }, e => { this.busy = false; this.msg = K.net.errMsg(e); });
   }
 });
 
 /* ---------------------------------------------------------------- entrar com código */
 K.defScene('mpjoin', {
-  enter(a) { this.t = 0; this.code = K.net.cleanCode((a && a.code) || K.net.pendingCode || ''); K.net.pendingCode = null; this.msg = ''; this.busy = false; K.mpNick(); },
+  enter(a) { this.t = 0; this.code = K.net.cleanCode((a && a.code) || K.net.pendingCode || ''); K.net.pendingCode = null; this.msg = ''; this.busy = false; K.mpNick(); K.net.nameBox.onenter = () => this.join(); },
   update(dt) { this.t += dt; },
-  back() { if (this.busy) return; K.go('mpmenu', null, { kind: 'fade' }); },
+  back() { if (this.busy) return; K.net.nameBox.blur(); K.go('mpmenu', null, { kind: 'fade' }); },
   key(ch) { if (this.busy) return; if (ch === '⌫') this.code = this.code.slice(0, -1); else if (this.code.length < 4 && K.net.CODE_A.includes(ch)) this.code += ch; this.msg = ''; },
   join() {
-    if (this.busy) return; if (this.code.length !== 4) { this.msg = NET_ERR.codigo; return; } if (!K.net.supported()) { this.msg = NET_ERR.suporte; return; }
+    if (this.busy) return; if (this.code.length !== 4) { this.msg = NET_ERR.codigo; return; } if (K.mpNeedName(this)) return; K.net.nameBox.blur(); if (!K.net.supported()) { this.msg = NET_ERR.suporte; return; }
     this.busy = true; this.msg = ''; K.net.join(this.code, K.mpNick()).then(() => { this.busy = false; K.go('mplobby', null, { kind: 'fade' }); }, e => { this.busy = false; this.msg = K.net.errMsg(e); });
   },
   draw(c) {
-    K.paperBg(c, this.t); const cx = VW / 2; K.text(c, 'ENTRAR NA SALA', cx, sT2() + 46, { size: 38, align: 'center', color: PAL.red, stroke: PAL.ink, sw: 8, rot: -.02, maxW: VW - 120 });
-    const bs = 52, gap = 12, bx = cx - (4 * bs + 3 * gap) / 2, by = sT2() + 60;
+    K.paperBg(c, this.t); const cx = VW / 2; K.text(c, 'ENTRAR NA SALA', cx, sT2() + 36, { size: 34, align: 'center', color: PAL.red, stroke: PAL.ink, sw: 8, rot: -.02, maxW: VW - 120 });
+    const nw = Math.min(360, VW - 160); K.mpNameField(c, cx - nw / 2, sT2() + 52, nw, 52, this.t);
+    const bs = 52, gap = 12, bx = cx - (4 * bs + 3 * gap) / 2, by = sT2() + 116;
     for (let i = 0; i < 4; i++) { const x = bx + i * (bs + gap), on = i === this.code.length && !this.busy && Math.sin(this.t * 6) > 0; K.panel(c, x, by, bs, bs, { r: 10, lip: 4, fill: on ? '#FFF6C9' : PAL.paper }); if (this.code[i]) K.text(c, this.code[i], x + bs / 2, by + bs / 2 + 3, { size: 38, align: 'center', base: 'middle', color: PAL.ink, sw: 0 }); }
     /* teclado de papel (31 letras sem as ambíguas + apagar) */
     const keys = (K.net.CODE_A + '⌫').split(''), cols = 8, kw = Math.min(64, (Math.min(VW - 160, 600) - (cols - 1) * 8) / cols), kh = 56, kx = cx - (cols * kw + (cols - 1) * 8) / 2, ky = by + bs + 14;   /* 56 px lógicos: alvo mínimo de toque */
@@ -2283,12 +2313,12 @@ K.defScene('mpjoin', {
 });
 /* teclado físico e colar na tela de código (antes do motor: as letras W/A/S/D não podem mover o foco dos botões) */
 document.addEventListener('keydown', e => {
-  if (K.sceneName !== 'mpjoin' || !K.scene || K.tr.on) return; const sc = K.scene, k = e.key || '';
+  if (K.sceneName !== 'mpjoin' || !K.scene || K.tr.on || K.net.nameBox.focused()) return; const sc = K.scene, k = e.key || '';
   if (/^[a-zA-Z0-9]$/.test(k)) { sc.key(k.toUpperCase()); e.preventDefault(); e.stopPropagation(); }
   else if (k === 'Backspace') { sc.key('⌫'); e.preventDefault(); e.stopPropagation(); }
   else if (k === 'Enter' && sc.code.length === 4) { sc.join(); e.preventDefault(); e.stopPropagation(); }
 }, true);
-document.addEventListener('paste', e => { if (K.sceneName !== 'mpjoin') return; let t = ''; try { t = e.clipboardData.getData('text') || ''; } catch (x) {} const m = /sala=([A-Za-z0-9]{4})/.exec(t); K.scene.code = K.net.cleanCode(m ? m[1] : t); e.preventDefault(); });
+document.addEventListener('paste', e => { if (K.sceneName !== 'mpjoin' || K.net.nameBox.focused()) return; let t = ''; try { t = e.clipboardData.getData('text') || ''; } catch (x) {} const m = /sala=([A-Za-z0-9]{4})/.exec(t); K.scene.code = K.net.cleanCode(m ? m[1] : t); e.preventDefault(); });
 
 /* ---------------------------------------------------------------- sala */
 K.defScene('mplobby', {
