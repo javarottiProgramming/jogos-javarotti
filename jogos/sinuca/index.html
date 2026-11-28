@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Sinuca Intergaláctica · v2.0.6</title>
+<title>Sinuca Intergaláctica · v2.1.0</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
   #stage { position: fixed; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; }
@@ -20,7 +20,7 @@
  * Motor JGK-16 — Javarotti Game Kit, família 16-bit (pixel art 2D, Mode 7, sampler estilo SNES). Nasceu na Sinuca Intergaláctica (2026-11-21).
  * O JGK é o coração do time de agentes Javarotti: aprende jogo após jogo e melhora o jeito de construir. */
 'use strict';
-const K = window.K = { version: '2.0.6', /* ÚNICO lugar da versão (regra 14): título, créditos e <title> leem daqui */ debug: window.__KDBG || {} };
+const K = window.K = { id: 'sinuca' /* 2.1.0: identidade do jogo na rede (JGK-NET: o id da sala leva este nome + a versão) */, version: '2.1.0', /* ÚNICO lugar da versão (regra 14): título, créditos e <title> leem daqui */ debug: window.__KDBG || {} };
 const TAU = Math.PI * 2, DT = 1 / 60;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -95,6 +95,7 @@ K.time = 0; K.frame = 0; K.sceneT = 0; K.speed = 1; K.fps = 60; K.paused = false
 let _last = 0, _acc = 0, _fa = 16.7;
 K.step = function (dt) {
   K.time += dt; K.frame++; K.sceneT += dt;
+  if (K.net && K.net.tick) K.net.tick(dt);   // 2.1.0: ping da sala online (1×/s)
   K.input.poll(dt); K.audio.tick();
   if (K.scene && !(TR.on && TR.ph === 0 && TR.t > .05)) { try { K.scene.update && K.scene.update(dt); } catch (e) { if (!K._err) { K._err = e; console.error(e); } } }
   K.ui.update(dt); trUpdate(dt); K.input.post();
@@ -108,7 +109,7 @@ K.render = function () {
   K.v.present();
 };
 function tick(ts) {
-  requestAnimationFrame(tick);
+  requestAnimationFrame(tick); K.rafT = performance.now();
   let el = (ts - _last) / 1000; _last = ts; if (!(el > 0)) el = 0; if (el > .1) el = .1;
   _fa += (el * 1000 - _fa) * .05; K.fps = 1000 / _fa;
   _acc += el * K.speed; let n = 0;
@@ -116,6 +117,9 @@ function tick(ts) {
   if (n >= 6) _acc = 0;
   K.render();
 }
+/* 2.1.0 (JGK-NET, lição 114): avança a simulação SEM desenhar quando a aba fica escondida durante uma sala online (o requestAnimationFrame para; o relógio em Worker do 08-net-core chama isto) */
+K.pump = el => { _acc += el * K.speed; let n = 0; while (_acc >= DT && n < 40) { K.step(DT); _acc -= DT; n++; } if (n >= 40) _acc = 0; _last = performance.now(); };
+K.canReload = () => !(K.net && K.net.active);   // lições 47 + 75: nunca recarregar com sala aberta
 K.boot = first => {
   K.v.init(); K.input.init(); K.audio.load(); K.ui.init();
   K.emit('boot', {});
@@ -174,7 +178,7 @@ V.init = () => {
   /* 0.3.1 (pedido do Pedro): voltar para o jogo depois de fechar o navegador ou ficar um tempo em outro app deixava a tela QUEBRADA (o celular descarta a memória das
    * camadas e o palco fica torto). Agora o jogo SEMPRE recarrega nesses casos: aba restaurada do cache (pageshow), tela perdida (contextlost) ou ≥ 8 s em segundo plano.
    * Menos que isso (puxar a barra de notificações) só refaz o layout. O progresso da campanha fica no save; só a partida em andamento recomeça. */
-  const recarregar = () => { if (K.debug.semRecarregar) return; try { location.reload(); } catch (e) {} };
+  const recarregar = () => { if (K.debug.semRecarregar) return; if (!K.canReload()) { V.layout(); return; } try { location.reload(); } catch (e) {} };   // 2.1.0: com sala online aberta nunca recarrega (só refaz o layout)
   let oculto = 0;
   document.addEventListener('visibilitychange', () => { if (document.hidden) { oculto = Date.now(); return; } if (oculto && Date.now() - oculto >= 8000) recarregar(); else { V.layout(); setTimeout(V.layout, 150); setTimeout(V.layout, 600); } oculto = 0; });
   addEventListener('pageshow', e => { if (e.persisted) recarregar(); });
@@ -830,6 +834,8 @@ PL.rayWallN = (T, x, y, a) => { const dx = Math.cos(a), dy = Math.sin(a); let be
  * Resultado de avaliar: { falta: 'texto'|null, segue: bool, vence: 0|1|null, msg, naMao: bool (bola na mão p/ o próximo), respot: [ids que voltam à mesa] }
  * IA: K.ai.plan(M, nivel) devolve { ang, pow, fx } · K.ai.planner(M, nivel) faz o mesmo em pedaços (a partida chama alguns passos por quadro). */
 const lisa = id => id >= 1 && id <= 7, listrada = id => id >= 9 && id <= 15;
+/* 2.1.0 (multiplayer): quem é "eu" na partida. Solo: o assento 0. Online (M.mp): o assento do jogador local (anfitrião 0, convidado 1). Só os textos usam isto; a regra julga por assento. */
+K.souEu = (M, j) => M.mp ? j === M.mp.eu : j === 0;
 K.grupo = id => id === 0 ? 'branca' : id === 8 ? 'oito' : lisa(id) ? 'lisas' : 'listradas';
 const NOME_G = { lisas: 'LISAS', listradas: 'LISTRADAS' };
 K.defRules('8bolas', {
@@ -863,7 +869,7 @@ K.defRules('8bolas', {
         out.vence = limpo ? j : 1 - j; out.msg = limpo ? 'A 8 CAIU NA HORA CERTA!' : naHora ? 'A 8 CAIU, MAS COM FALTA' : 'A 8 CAIU ANTES DA HORA'; M.quebra = false; return out; }
     }
     if (pre.aberta && !pre.quebra && !falta) { const p = enc.find(id => id !== 8); if (p) { M.grupos[j] = K.grupo(p); M.grupos[1 - j] = M.grupos[j] === 'lisas' ? 'listradas' : 'lisas'; M.aberta = false;
-      out.msg = (j === 0 ? 'VOCÊ FICA COM AS ' : 'RIVAL FICA COM AS ') + NOME_G[M.grupos[j]]; } }
+      out.msg = (K.souEu(M, j) ? 'VOCÊ FICA COM AS ' : M.mp ? 'O ADVERSÁRIO FICA COM AS ' : 'RIVAL FICA COM AS ') + NOME_G[M.grupos[j]]; } }
     const meusEnc = M.aberta ? enc.filter(id => id !== 8) : enc.filter(id => K.grupo(id) === M.grupos[j]);
     out.segue = !falta && meusEnc.length > 0;
     M.quebra = false; return out;
@@ -981,6 +987,95 @@ K.DIFS = { normal: { nome: 'NORMAL', desc: 'Linha de mira completa. Rivais mais 
 K.dif = () => K.DIFS[(SAVE.game && SAVE.game.dif) || 'normal'] || K.DIFS.normal;
 K.rivalNivel = (rv, cfg) => { const n = rv.nivel || { erro: .4, pensa: 5 }; if (!cfg || !cfg.planeta) return n; const d = K.dif();
   return Object.assign({}, n, { erro: n.erro * d.erro, pensa: Math.max(1, Math.round(n.pensa * d.pensa)), confia: (n.confia === undefined ? 1 : n.confia) * (d.confia === undefined ? 1 : d.confia) }); };
+
+/*==ENGINE:net-core==  JGK-NET · camada 1 (genérica, serve a qualquer jogo): conexão P2P.
+ * - Signaling: cliente MÍNIMO do protocolo do PeerJS (sem embutir a biblioteca). Produção: 0.peerjs.com (grátis, sem garantia). Testes: tools/sinal.js (mesmo protocolo).
+ *   Trocar o servidor: K.net.cfg.server, ou na URL ?sinal=ws://127.0.0.1:9000
+ * - Link = RTCPeerConnection com DOIS canais negociados: 'rel' (confiável, em ordem: sala, eventos, ping) e 'fast' (sem reenvio: comandos e retratos).
+ * - 1.2.1: o PeerJS Cloud DESCARTA EM SILÊNCIO mensagem fora do formato da biblioteca oficial (OFFER sem serialization, CANDIDATE sem type...).
+ *   Os payloads abaixo espelham a peerjs@1.5.4; não tire campo. tools/sinal.js recusa igual e tools/netreal.js testa no servidor de verdade.
+ * - STUN do Google; SEM TURN: se o ICE não fecha em cfg.iceTimeout, o link falha com motivo 'rede' (o jogo avisa o jogador).
+ * - Simulador: K.net.sim = {lat (ms), jit (ms), loss (0..1, só no 'fast')} aplicado no ENVIO (testes de latência/perda).
+ * - Relógio em Worker: com a aba escondida o requestAnimationFrame para; durante uma sessão online o motor continua simulando (sem desenhar) — senão o anfitrião congelaria a partida de todos.
+ * Nada aqui sabe de jogo. Ver docs/NET_API.md. */
+const NET = K.net = K.net || {};
+NET.cfg = {
+  server: { host: '0.peerjs.com', port: 443, path: '/', secure: true, key: 'peerjs' },
+  ice: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }],
+  iceTimeout: 12000, joinTimeout: 15000, heartbeat: 5000
+};
+try { const q = new URLSearchParams(location.search), s = q.get('sinal'); if (s) { const u = new URL(s); NET.cfg.server = { host: u.hostname, port: +u.port || (u.protocol === 'wss:' ? 443 : 80), path: '/', secure: u.protocol === 'wss:', key: 'peerjs' }; } } catch (e) {}
+NET.sim = { lat: 0, jit: 0, loss: 0 };
+NET.active = false;   /* true enquanto há sala/partida online (K.canReload olha isto: nunca recarregar com sala aberta) */
+NET.stats = { sent: 0, recv: 0, bytesOut: 0, bytesIn: 0, dropped: 0 };
+NET.log = (...a) => { if (K.debug.netlog) console.log('[net]', ...a); };
+/* eventos simples: K.net.on('room', fn) · K.net.emit('room', dados) · K.net.off('room', fn) */
+const _nl = {};
+NET.on = (ev, fn) => { (_nl[ev] || (_nl[ev] = [])).push(fn); return fn; };
+NET.off = (ev, fn) => { if (_nl[ev]) _nl[ev] = _nl[ev].filter(f => f !== fn); };
+NET.emit = (ev, ...a) => { for (const f of (_nl[ev] || []).slice()) { try { f(...a); } catch (e) { console.error(e); } } };
+NET.rid = n => { let s = ''; const A = 'abcdefghijkmnpqrstuvwxyz23456789'; for (let i = 0; i < (n || 10); i++) s += A[(Math.random() * A.length) | 0]; return s; };
+
+/* ---------------------------------------------------------------- signaling (protocolo PeerJS) */
+/* NET.signal(id) → Promise<S> com S.send(type, dst, payload), S.on(fn({type, src, payload})), S.close(). Rejeita com {why:'id'|'sinal'} */
+NET.signal = id => new Promise((res, rej) => {
+  const c = NET.cfg.server, url = (c.secure ? 'wss' : 'ws') + '://' + c.host + ':' + c.port + c.path + 'peerjs?key=' + c.key + '&id=' + encodeURIComponent(id) + '&token=' + NET.rid(12) + '&version=1.5.4';
+  let ws, done = false, hb = 0; const subs = [];
+  const S = { id, open: false, send(type, dst, payload) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type, dst, payload })); }, on(fn) { subs.push(fn); }, close() { clearInterval(hb); S.open = false; try { ws.close(); } catch (e) {} } };
+  try { ws = new WebSocket(url); } catch (e) { rej({ why: 'sinal', msg: String(e) }); return; }
+  const to = setTimeout(() => { if (!done) { done = true; try { ws.close(); } catch (e) {} rej({ why: 'sinal', msg: 'sem resposta do servidor de sala' }); } }, 10000);
+  ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.type === 'OPEN') { if (!done) { done = true; clearTimeout(to); S.open = true; hb = setInterval(() => { if (ws.readyState === 1) ws.send('{"type":"HEARTBEAT"}'); }, NET.cfg.heartbeat); res(S); } return; }
+    if (m.type === 'ID-TAKEN') { if (!done) { done = true; clearTimeout(to); rej({ why: 'id' }); } return; }
+    if (m.type === 'ERROR' && !done) { done = true; clearTimeout(to); rej({ why: 'sinal', msg: m.payload && m.payload.msg }); return; }
+    for (const f of subs) f(m); };
+  ws.onerror = () => { if (!done) { done = true; clearTimeout(to); rej({ why: 'sinal', msg: 'não conectou ao servidor de sala' }); } };
+  ws.onclose = () => { clearInterval(hb); S.open = false; for (const f of subs) f({ type: 'CLOSED' }); };
+});
+
+/* ---------------------------------------------------------------- link P2P (2 canais) */
+/* NET.link(S, peerId, initiator) → L. L.send(obj, rel) · L.onmsg = (obj, rel) => {} · L.onopen · L.onclose(why) · L.close() · L.rtt (ms) */
+NET.link = (S, peer, initiator) => {
+  const pc = new RTCPeerConnection({ iceServers: NET.cfg.ice }), cid = initiator ? 'c' + NET.rid(8) : null;
+  const L = { peer, pc, cid, open: false, closed: false, rtt: 0, onmsg: null, onopen: null, onclose: null, pend: [] };
+  const rel = pc.createDataChannel('rel', { negotiated: true, id: 0, ordered: true }), fast = pc.createDataChannel('fast', { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 });
+  L.ch = { rel, fast }; let nOpen = 0;
+  const opened = () => { if (++nOpen === 2 && !L.open) { L.open = true; clearTimeout(L.to); NET.log('link aberto', peer); if (L.onopen) L.onopen(); } };
+  for (const ch of [rel, fast]) { ch.onopen = opened; ch.onclose = () => L.close('fechou'); ch.onmessage = ev => { NET.stats.recv++; NET.stats.bytesIn += ev.data.length || 0; let m; try { m = JSON.parse(ev.data); } catch (e) { return; } if (m.t === 'ping') { L.send({ t: 'pong', k: m.k }, true); return; } if (m.t === 'pong') { L.rtt = L.rtt ? L.rtt * .7 + (performance.now() - m.k) * .3 : performance.now() - m.k; return; } if (L.onmsg) L.onmsg(m, ch === rel); }; }
+  pc.onicecandidate = ev => { if (ev.candidate) S.send('CANDIDATE', peer, { candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate, type: 'data', connectionId: L.cid }); };
+  pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') L.close('rede'); else if (pc.connectionState === 'disconnected') { L.dT = setTimeout(() => { if (pc.connectionState !== 'connected') L.close('caiu'); }, 4000); } else if (pc.connectionState === 'connected') clearTimeout(L.dT); };
+  L.to = setTimeout(() => { if (!L.open) L.close(initiator && !L.answered ? 'mudo' : 'rede'); }, NET.cfg.iceTimeout);   /* 1.2.1: 'mudo' = o anfitrião nem respondeu pelo signaling (não é culpa da rede) */
+  L.sendNow = (obj, r) => { const ch = r ? rel : fast; if (ch.readyState !== 'open') return; const s = JSON.stringify(obj); try { ch.send(s); NET.stats.sent++; NET.stats.bytesOut += s.length; } catch (e) {} };
+  L.send = (obj, r) => { const sm = NET.sim; if (!r && sm.loss && Math.random() < sm.loss) { NET.stats.dropped++; return; }
+    if (sm.lat || sm.jit) { const s = JSON.stringify(obj), d = Math.max(0, sm.lat + (Math.random() * 2 - 1) * sm.jit); /* 'rel' em ordem mesmo com jitter */ if (r) { L.relT = Math.max(L.relT || 0, performance.now() + d); setTimeout(() => L.sendNow(JSON.parse(s), true), L.relT - performance.now()); } else setTimeout(() => L.sendNow(JSON.parse(s), false), d); return; }
+    L.sendNow(obj, r); };
+  L.ping = () => L.send({ t: 'ping', k: performance.now() }, true);   /* pelo envio normal: o simulador de atraso também vale para o ping */
+  L.close = why => { if (L.closed) return; L.closed = true; L.open = false; clearTimeout(L.to); clearTimeout(L.dT); try { rel.close(); fast.close(); pc.close(); } catch (e) {} NET.log('link fechado', peer, why); if (L.onclose) L.onclose(why || 'fechou'); };
+  /* troca de SDP/ICE pelo signaling */
+  L.signal = async m => {
+    try {
+      if (m.type === 'OFFER') { L.cid = m.payload.connectionId; await pc.setRemoteDescription(m.payload.sdp); const a = await pc.createAnswer(); await pc.setLocalDescription(a); S.send('ANSWER', peer, { sdp: pc.localDescription.toJSON ? pc.localDescription.toJSON() : pc.localDescription, type: 'data', connectionId: L.cid }); for (const c of L.pend) await pc.addIceCandidate(c).catch(() => {}); L.pend = []; }
+      else if (m.type === 'ANSWER') { L.answered = true; await pc.setRemoteDescription(m.payload.sdp); for (const c of L.pend) await pc.addIceCandidate(c).catch(() => {}); L.pend = []; }
+      else if (m.type === 'CANDIDATE') { const c = m.payload.candidate; if (pc.remoteDescription) await pc.addIceCandidate(c).catch(() => {}); else L.pend.push(c); }
+      else if (m.type === 'LEAVE') L.close('saiu');
+    } catch (e) { NET.log('erro de signaling', e); L.close('rede'); }
+  };
+  if (initiator) (async () => { try { const o = await pc.createOffer(); await pc.setLocalDescription(o); S.send('OFFER', peer, { sdp: pc.localDescription.toJSON ? pc.localDescription.toJSON() : pc.localDescription, type: 'data', connectionId: cid, label: cid, reliable: false, serialization: 'binary' }); } catch (e) { L.close('rede'); } })();
+  return L;
+};
+NET.supported = () => typeof RTCPeerConnection === 'function' && typeof WebSocket === 'function';
+
+/* ---------------------------------------------------------------- relógio de fundo (aba escondida durante sessão online) */
+NET.bgClock = (() => {
+  let w = null, iv = 0, last = 0;
+  const tickBg = () => { const now = performance.now(), el = Math.min(.25, (now - last) / 1000); last = now; NET.bgTicks = (NET.bgTicks || 0) + 1; if (document.hidden && NET.active && K.pump && now - (K.rafT || 0) > 120) K.pump(el); };   /* só avança se o requestAnimationFrame parou de verdade (nunca em dobro) */
+  const start = () => { if (w || iv) return; last = performance.now();
+    try { const src = 'let i=setInterval(()=>postMessage(0),33);onmessage=()=>{clearInterval(i);close()}'; w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); w.onmessage = tickBg; }
+    catch (e) { w = null; iv = setInterval(tickBg, 33); } };
+  const stop = () => { if (w) { try { w.postMessage(0); w.terminate(); } catch (e) {} w = null; } if (iv) { clearInterval(iv); iv = 0; } };
+  document.addEventListener('visibilitychange', () => { if (document.hidden && NET.active) start(); else stop(); });
+  return { start, stop, running: () => !!(w || iv) };
+})();
 
 /*==ENGINE:ui==  interface em canvas (tudo no framebuffer, nada de DOM por cima): botões com foco por teclado/gamepad (regra 32), controle deslizante próprio
  * (lição 18: nada de <input type=range>), janela de confirmação para gastar recurso (lição 24), avisos, ícone de tela cheia (regra 33)
@@ -1146,22 +1241,25 @@ K.partida = cfg => K.go('partida', cfg);
 const M0 = () => K.G;
 K.defScene('partida', {
   enter(cfg) {
-    const T = PL.prep(REG.table[cfg.mesa] || REG.table.classica), rival = REG.rival[cfg.rival] || Object.values(REG.rival)[0];
+    const T = PL.prep(REG.table[cfg.mesa] || REG.table.classica), mp = cfg.mp;   /* 2.1.0: cfg.mp = { eu: assento do jogador local (anfitrião 0, convidado 1), nomes: [a, b], cues: [id, id] } → partida ONLINE 1×1 */
+    if (mp) K.cuesPrep();
+    const rival = mp ? { id: 'online', nome: String(mp.nomes[1 - mp.eu] || 'ADVERSÁRIO').toUpperCase(), face: 'heroi', falas: {}, nivel: {} } : (REG.rival[cfg.rival] || Object.values(REG.rival)[0]);
     const regra = REG.rules[cfg.regra || T.regra || 'oito'] || REG.rules['8bolas'];
-    const up = (SAVE.game && SAVE.game.up) || {}, taco = REG.cue[(SAVE.game && SAVE.game.taco) || 'padrao'] || { id: 'padrao', nome: 'Taco de bar', forca: 1, mira: 0, efeito: 1, cor: '#C8D3E6' };
+    const up = mp ? K.MP.up : (SAVE.game && SAVE.game.up) || {}, taco = mp ? K.MP.taco : REG.cue[(SAVE.game && SAVE.game.taco) || 'padrao'] || { id: 'padrao', nome: 'Taco de bar', forca: 1, mira: 0, efeito: 1, cor: '#C8D3E6' };   // online (2.1.0): todos jogam com os atributos no MÁXIMO e o taco é só desenho (K.MP, 12-mp-ponte.js)
     const sem = cfg.semente || K.debug.semente || (Date.now() & 0xffff);
     const M = K.G = { cfg, T, regra, rival, taco, up, S: PL.newState(T, sem), vez: 0, fase: 'mira', ang: Math.PI, pow: 0, fx: { f: 0, s: 0 }, rng: rng(sem * 7 + 3),
-      msg: null, msgT: 0, fala: null, falaT: 0, tacadas: 0, faltas: [0, 0], clock: 0, breath: 1, carga: 0, cargaDir: 1, spinOpen: false, pausa: false, quem: ['VOCÊ', rival.nome], bot: !!K.debug.botOn, aimT: 0, plan: null, gen: null, seen: 0 };
-    K.music(T.musica || (REG.planet[cfg.planeta] || {}).musica || 'partida');
+      msg: null, msgT: 0, fala: null, falaT: 0, tacadas: 0, faltas: [0, 0], clock: 0, breath: 1, carga: 0, cargaDir: 1, spinOpen: false, pausa: false, quem: mp ? mp.nomes.map((n, j) => j === mp.eu ? 'VOCÊ' : rival.nome) : ['VOCÊ', rival.nome], bot: !mp && !!K.debug.botOn,
+      mp: mp ? Object.assign({ fila: [], fim: null, espera: 0, desync: 0, mira: null, tMira: 0, fimN: 0 }, mp, { host: mp.eu === 0 }) : null, skin: mp ? mp.cues.map(id => REG.cue[id] || REG.cue.padrao) : null, aimT: 0, plan: null, gen: null, seen: 0 };
+    K.music(T.musica || (REG.planet[cfg.planeta || cfg.cenario] || {}).musica || 'partida');
     regra.setup(M); Object.assign(MV, tableView(T)); M.art = K.tableArt(T, MV.s * 2); M.br = {}; M.bh = {}; M.rp = PL.R * MV.s; M.roll = {};
     for (let i = 0; i <= 15; i++) { M.br[i] = K.ballArt(i, M.rp * 2, K.v.HK / 2); M.bh[i] = K.ballArt(i, HUDR * 2, K.v.HK / 2); }   // bolas do HUD: mesma arte lisa da mesa (0.3.1), desenhadas na camada hi-res
-    M.ang = Math.atan2(T.foot.y - T.head.y, T.foot.x - T.head.x); M.guia = K.guia(M); M.tacoRival = K.cueDoRival(rival.id);
+    M.ang = Math.atan2(T.foot.y - T.head.y, T.foot.x - T.head.x); M.guia = K.guia(M); M.tacoRival = mp ? null : K.cueDoRival(rival.id);
     M.tempoMax = Math.round((K.TEMPO_BASE + 6 * (up.tempo || 0)) * (cfg.planeta ? K.dif().tempo : 1)); M.clock = M.tempoMax; M.vez = cfg.comeca === 1 ? 1 : 0;
-    if (M.vez === 1) this.cpuStart(M);
+    if (M.vez === 1 && !mp) this.cpuStart(M);
     this.say(M, 'inicio');
-    if (K.explicaDe(T) && !SAVE.meta.visto['mesa:' + T.id] && !K.debug.semExplica) this.explica(M);   // E4: a explicação da mesa vem antes da 1ª tacada, uma vez só
+    if (K.explicaDe(T) && !SAVE.meta.visto['mesa:' + T.id] && !K.debug.semExplica && !mp) this.explica(M);   // online (2.1.0): sem explicação de mesa (travaria a vez do outro)   // E4: a explicação da mesa vem antes da 1ª tacada, uma vez só
     // botões de toque (só aparecem no toque) — à direita, longe das bordas (regra 22) e sem sobrepor (regra 24)
-    const tch = () => K.input.last !== 'touch' || M.fase === 'fim' || M.pausa || M.vez === 1 && !M.bot;
+    const tch = () => K.input.last !== 'touch' || M.fase === 'fim' || M.pausa || (M.mp ? M.vez !== M.mp.eu : M.vez === 1 && !M.bot);
     UI.button({ id: 'efeito', x: RX(), y: 140, w: CW, h: 20, label: 'EF', nonav: true, hidden: tch, on: () => { M.spinOpen = !M.spinOpen; } });
     UI.button({ id: 'pausa', x: RX(), y: BAR + 6, w: CW, h: 18, label: 'II', nonav: true, hidden: () => M.pausa || M.fase === 'fim', on: () => this.pause(M) });   // na calha da direita, fora da faixa de avisos e da mesa
     UI.button({ id: 'respiro', x: RX(), y: 166, w: CW, h: 20, label: 'Q', nonav: true, hidden: tch, on: () => {} });
@@ -1185,9 +1283,10 @@ K.defScene('partida', {
   pause(M) { if (M.fase === 'fim' || M.pausa) return; M.pausa = true; K.sfx('ui'); this.cancel(); this.pauseMenu(M); },
   pzClear() { UI.btns = UI.btns.filter(b => !b.pz); UI.modal = null; },
   pauseMenu(M) { this.pzClear(); M.pzTela = 'menu'; const x = K.v.W / 2 - 70, w = 140; let y = 70; const b = (label, on, o) => { UI.button(Object.assign({ pz: 1, x, y, w, h: 18, label, on }, o || {})); y += 23; };
-    b('CONTINUAR', () => this.unpause(M)); b('OPÇÕES', () => this.pauseOpts(M)); if (K.explicaDe(M.T)) b('COMO JOGAR ESTA MESA', () => { this.unpause(M); this.explica(M); });
+    b('CONTINUAR', () => this.unpause(M)); b('OPÇÕES', () => this.pauseOpts(M)); if (K.explicaDe(M.T) && !M.mp) b('COMO JOGAR ESTA MESA', () => { this.unpause(M); this.explica(M); });
+    if (M.mp) b('SAIR DA SALA', () => UI.confirm({ titulo: 'SAIR DA SALA?', texto: 'A partida continua para o outro jogador e ele vence por W.O. Você volta ao menu.', ok: 'SAIR', on: () => { this.unpause(M); M.fase = 'fim'; M.saiu = true; K.net.leave(); K.go('mpmenu'); } }), { c: P.pink }); else
     b('REINICIAR PARTIDA', () => UI.confirm({ titulo: 'REINICIAR?', texto: 'A partida volta do começo, com a mesa arrumada de novo.', ok: 'REINICIAR', on: () => { this.unpause(M); K.partida(M.cfg); } }));
-    b('SAIR PARA O MENU', () => UI.confirm({ titulo: 'SAIR DA PARTIDA?', texto: 'Você volta para o menu. A partida não conta como derrota.', ok: 'SAIR', on: () => { this.unpause(M); M.fase = 'fim'; M.saiu = true; K.go('titulo'); } }), { c: P.pink });
+    if (!M.mp) b('SAIR PARA O MENU', () => UI.confirm({ titulo: 'SAIR DA PARTIDA?', texto: 'Você volta para o menu. A partida não conta como derrota.', ok: 'SAIR', on: () => { this.unpause(M); M.fase = 'fim'; M.saiu = true; K.go('titulo'); } }), { c: P.pink });
     UI.focus = UI.list().findIndex(b => b.pz); },
   pauseOpts(M) { this.pzClear(); M.pzTela = 'opcoes'; const o = SAVE.opt, dx = Math.max(0, K.v.W - 384) >> 1, x1 = 24 + dx, x2 = 200 + dx, w = 160; let y = 52;
     UI.slider({ pz: 1, x: x1, y, w, label: 'MÚSICA', get: () => o.mv, set: v => K.setVol('mv', v) }); UI.slider({ pz: 1, x: x2, y, w, label: 'EFEITOS', get: () => o.sv, set: v => { K.setVol('sv', v); K.sfx('bola'); } }); y += 26;
@@ -1207,7 +1306,8 @@ K.defScene('partida', {
     if (M.spinOpen) { const st = .25; if (k === 'up') M.fx.f = clamp(M.fx.f + st, -1, 1); if (k === 'down') M.fx.f = clamp(M.fx.f - st, -1, 1); if (k === 'left') M.fx.s = clamp(M.fx.s - st, -1, 1); if (k === 'right') M.fx.s = clamp(M.fx.s + st, -1, 1); if (k === 'ok') M.spinOpen = false; return; }
     if (M.fase === 'mao' && this.human(M) && k === 'ok') this.placeCue(M);
   },
-  human(M) { return M.vez === 0 && !M.bot; },
+  human(M) { return M.mp ? M.vez === M.mp.eu : M.vez === 0 && !M.bot; },   // online (2.1.0): sou eu quando a vez é do meu assento
+  lado(M, j) { return M.mp ? (j === M.mp.eu ? 0 : 1) : j; },   // HUD: eu sempre à esquerda
   cueS(M) { const c = M.S.balls[0]; return toS(c.x, c.y); },
   press(p) {
     const M = M0(); if (M.pausa || !this.human(M) || M.fase === 'fim') return;
@@ -1267,7 +1367,7 @@ K.defScene('partida', {
   handTo(M, p) { const t = toT(p.x, p.y); if (PL.freeSpot(M.S, M.T, t.x, t.y)) { const c = M.S.balls[0]; c.x = t.x; c.y = t.y; c.in = false; } },
   wheel(dy) { const M = M0(); if (M && M.fase === 'mira' && this.human(M) && !M.pausa && !M.powDrag) M.ang += dy * .004; },   // com o clique segurado a mira está travada (2.0.2)
   spinAt(M, p) { const cx = K.v.W / 2, cy = K.v.H / 2; M.fx.s = clamp((p.x - cx) / 26, -1, 1); M.fx.f = clamp(-(p.y - cy) / 26, -1, 1); if (Math.hypot(M.fx.s, M.fx.f) > 1) { const k = Math.hypot(M.fx.s, M.fx.f); M.fx.s /= k; M.fx.f /= k; } },
-  placeCue(M) { const c = M.S.balls[0]; if (!PL.freeSpot(M.S, M.T, c.x, c.y)) { K.sfx('erro'); return; } c.in = false; M.fase = 'mira'; M.clock = M.tempoMax; K.sfx('ui_ok'); },
+  placeCue(M) { const c = M.S.balls[0]; if (!PL.freeSpot(M.S, M.T, c.x, c.y)) { K.sfx('erro'); return; } c.in = false; M.fase = 'mira'; M.clock = M.tempoMax; K.sfx('ui_ok'); if (M.mp) K.mp.envia({ t: 'mao', n: M.tacadas, x: c.x, y: c.y }); },
   /* RESPIRO (0.3.1, pedido do Pedro): a mira acompanha a respiração do personagem, devagar e pouco, em vez de balançar de um lado para o outro.
    * Uma ondulação lenta (≈ 5 s por ciclo, no máx. ~1°/s) com amplitude pequena em graus que cresce com a dificuldade (K.DIFS[].respiro); a mão firme (CALMA, linha de
    * mira acima do nível 2) reduz, e segurar Q/botão Q quase congela. A linha desenhada e a tacada usam o MESMO valor, então o que você vê é o que sai. */
@@ -1276,11 +1376,16 @@ K.defScene('partida', {
     return amp * (Math.sin(K.time * 1.3) * .75 + Math.sin(K.time * 2.1 + 1) * .25); },
   shootNow(M) {
     if (M.fase !== 'mira' || M.S.moving) return;
-    const tc = M.vez === 0 ? { forca: M.taco.forca || 1, efeito: M.taco.efeito || 1 } : { forca: 1, efeito: 1 };   // 0.3.2: atributos do taco só valem para o JOGADOR; o taco do rival é só visual (a IA é calibrada à parte, qa:ia)
-    const ang = M.ang + (M.vez === 0 && !M.bot ? this.wobble(M) : 0), pow = clamp(M.pow, .02, 1) * tc.forca;
+    const tc = !M.mp && M.vez === 0 ? { forca: M.taco.forca || 1, efeito: M.taco.efeito || 1 } : { forca: 1, efeito: 1 };   // 0.3.2: atributos do taco só valem para o JOGADOR; o taco do rival é só visual (a IA é calibrada à parte, qa:ia). Online (2.1.0): ninguém tem atributo de taco (K.MP)
+    const ang = M.ang + (this.human(M) ? this.wobble(M) : 0), pow = clamp(M.pow, .02, 1) * tc.forca, fx = { f: M.fx.f * tc.efeito, s: M.fx.s * tc.efeito };
+    if (M.mp) K.mp.tacada(M, ang, Math.min(1, pow), fx);   // o outro jogador recebe a mesma tacada e simula igual
+    this.fire(M, ang, pow, fx, M.pow);
+  },
+  /* a tacada em si (quem atira, local ou remoto): foto de antes, física, estado da partida */
+  fire(M, ang, pow, fx, powVis) {
     M.pre = M.regra.antes ? M.regra.antes(M, M.vez) : null;   // FOTO de antes da tacada: é com ela que a regra julga (0.3.0)
-    PL.shoot(M.S, ang, Math.min(1, pow), { f: M.fx.f * tc.efeito, s: M.fx.s * tc.efeito }); M.fase = 'rolando'; M.seen = 0; M.tacadas++; M.lastPow = M.pow;
-    K.sfx('tacada', .4 + M.pow * .6); K.emit('shot', { M, ang, pow }); M.pow = 0; M.spinOpen = false; M.carga = 0; M.rot = M.barDrag = M.powDrag = M.fine = M.grab = null;
+    PL.shoot(M.S, ang, Math.min(1, pow), fx); M.fase = 'rolando'; M.seen = 0; M.tacadas++; M.lastPow = powVis;
+    K.sfx('tacada', .4 + powVis * .6); K.emit('shot', { M, ang, pow }); M.pow = 0; M.spinOpen = false; M.carga = 0; M.rot = M.barDrag = M.powDrag = M.fine = M.grab = null;
   },
   cpuStart(M) { if (M.fase !== 'mao') M.fase = 'pensa'; M.aimT = 0; M.plan = null; M.gen = null; },
   turnEnd(M) {
@@ -1290,44 +1395,48 @@ K.defScene('partida', {
     const quem = M.vez;
     const seq = M.seq = M.seq || [0, 0]; seq[quem] = r.segue && !r.falta ? seq[quem] + 1 : 0; seq[1 - quem] = 0;
     const so8 = !r.falta && M.grupos[quem] && M.regra.meus && M.regra.meus(M, quem).length === 0 && !(M.bola8dito = M.bola8dito || [0, 0])[quem];
-    if (r.falta) { M.faltas[quem]++; this.msg(M, (quem === 0 ? 'FALTA: ' : 'FALTA DO RIVAL: ') + r.falta, P.pink, 3.2); K.sfx('falta'); this.say(M, quem === 0 ? 'falta' : 'erro'); }
+    if (r.falta) { M.faltas[quem]++; this.msg(M, (K.souEu(M, quem) ? 'FALTA: ' : M.mp ? 'FALTA DO ADVERSÁRIO: ' : 'FALTA DO RIVAL: ') + r.falta, P.pink, 3.2); K.sfx('falta'); this.say(M, K.souEu(M, quem) ? 'falta' : 'erro'); }
     else if (so8 && (M.bola8dito[quem] = 1) && this.say(M, 'bola8')) { /* falou da 8 */ }
     else if (r.segue && seq[quem] >= 3 && this.say(M, 'sequencia')) { /* falou da sequência */ }
-    else if (r.segue) this.say(M, quem === 0 ? 'acerto_seu' : 'acerto');
-    else if (quem === 1) this.say(M, 'erro');
+    else if (r.segue) this.say(M, K.souEu(M, quem) ? 'acerto_seu' : 'acerto');
+    else if (!K.souEu(M, quem)) this.say(M, 'erro');
     M.fase = K.turno(M, r); M.pre = null;
-    M.fx = { f: 0, s: 0 }; M.clock = M.tempoMax; if (M.vez === 1 || M.bot) this.cpuStart(M);
+    M.fx = { f: 0, s: 0 }; M.clock = M.tempoMax; if (!M.mp && (M.vez === 1 || M.bot)) this.cpuStart(M);
   },
   msg(M, s, c, t) { M.msg = s; M.msgC = c || P.white; M.msgT = t || 2.4; },
-  end(M, vence, motivo) { if (M.fase === 'fim') return; M.fase = 'fim'; M.venceu = vence === 0; M.fimT = 0; M.fimMsg = motivo || '';
+  end(M, vence, motivo) { if (M.fase === 'fim') return; M.fase = 'fim'; M.venceu = vence === (M.mp ? M.mp.eu : 0); M.fimT = 0; M.fimMsg = motivo || '';
     this.say(M, M.venceu ? 'derrota' : 'vitoria'); K.sfx(M.venceu ? 'vitoria' : 'derrota'); K.music(M.venceu ? 'vitoria' : 'derrota');
-    SAVE.meta.partidas++; if (M.venceu) SAVE.meta.vitorias++; K.persist(); K.debug.won = M.venceu; K.debug.done = true; K.emit(M.venceu ? 'win' : 'lose', { M }); },
+    if (!M.mp) { SAVE.meta.partidas++; if (M.venceu) SAVE.meta.vitorias++; K.persist(); } K.debug.won = M.venceu; K.debug.done = true; K.emit(M.venceu ? 'win' : 'lose', { M }); },
   update(dt) {
-    const M = M0(); if (!M || M.pausa) return;
+    const M = M0(); if (!M || (M.pausa && !M.mp)) return;   // online (2.1.0): pausa não congela (lição 113)
     if (M.explicando) { if (K.storyOn()) return; M.explicando = false; }   // caixa da explicação aberta: nada corre
     if (M.T.fases) { const f = PL.fase(M.T, M.S); if (f !== M.faseVista) { const antes = M.faseVista; M.faseVista = f; if (antes !== undefined && f && M.fase !== 'rolando') { this.msg(M, (f.nome || '') + (f.texto ? '\n' + f.texto : ''), P.gold, 3.2); /* duas linhas: o aviso cabe no vão entre os nomes dos jogadores */ K.sfx('ui'); } } }   // fase da mesa (E3): anuncia na faixa de cima quando muda
     if (M.msgT > 0) M.msgT -= dt; if (M.falaT > 0) { M.falaT -= dt; M.falaN = (M.falaN || 0) + dt * 90; }   // sem bip de voz na partida (0.3.0)
-    if (M.fase === 'fim') { M.fimT += dt; if (M.fimT > 2.6 && !M.saiu) { M.saiu = true; const res = { venceu: M.venceu, mesa: M.T.id, rival: M.rival.id, tacadas: M.tacadas, faltas: M.faltas[0], cfg: M.cfg }; if (M.cfg.depois) M.cfg.depois(res); else K.go('resultado', res); } return; }
-    const hum = this.human(M);
+    if (M.fase === 'fim') { M.fimT += dt; if (M.fimT > 2.6 && !M.saiu) { M.saiu = true; const res = { venceu: M.venceu, mesa: M.T.id, rival: M.rival.id, tacadas: M.tacadas, faltas: M.faltas[M.mp ? M.mp.eu : 0], cfg: M.cfg, mp: M.mp, motivo: M.fimMsg }; if (M.cfg.depois) M.cfg.depois(res); else K.go('resultado', res); } return; }
+    const hum = this.human(M), ent = hum && !M.pausa;   // ent: entrada local (com o menu de pausa aberto, nenhuma tecla vira tacada)
+    if (M.mp) K.mp.tick(M, dt, hum);
     if (M.fase === 'rolando') {
       PL.advance(M.S, M.T, dt);
       for (const b of M.S.balls) { const sp = Math.hypot(b.vx, b.vy); if (sp > 1) { const r = M.roll[b.id] || (M.roll[b.id] = { ph: 0, dir: 0 }); r.ph += sp * dt / PL.R; r.dir = Math.atan2(b.vy, b.vx); } }   // círculo do número rola junto
       for (; M.seen < M.S.log.length; M.seen++) { const e = M.S.log[M.seen]; if (e.e === 'hit') K.sfx('bola', clamp(e.v / 300, .15, 1)); else if (e.e === 'rail') K.sfx('tabela', clamp(e.v / 300, .1, .9)); else if (e.e === 'pocket') { K.sfx('cacapa'); if (e.a !== 0) K.shake(1); } else if (e.e === 'bumper') K.sfx('rebatedor'); }
-      if (!M.S.moving) this.turnEnd(M);
+      if (M.mp && !M.mp.host) {   // convidado: o anfitrião é quem decide o fim da tacada; a mesa dele vale (2.1.0)
+        const f = M.mp.fim; if (f && (!M.S.moving || M.S.t >= f.S.t - 1e-6)) { M.S = f.S; M.mp.fim = null; M.mp.espera = 0; M.seen = M.S.log.length; this.turnEnd(M); } else if (!M.S.moving) M.mp.espera += dt;
+        return; }
+      if (!M.S.moving) { if (M.mp) K.mp.fim(M); this.turnEnd(M); }
       return;
     }
-    if (M.fase === 'mira' || M.fase === 'mao') { M.clock -= dt; if (hum && M.vez === 0) { if (M.clock < 6 && !M.tempoDito) { M.tempoDito = 1; this.say(M, 'tempo'); } else if (M.clock > 8) M.tempoDito = 0; } if (M.clock <= 0 && hum) {   // tempo esgotado = falta: o rival joga com bola na mão
-      M.faltas[0]++; this.msg(M, 'FALTA: TEMPO ESGOTADO', P.pink, 3); K.sfx('falta'); this.cancel(); M.fase = K.turno(M, { segue: false, naMao: true, respot: [] }); M.clock = M.tempoMax; this.cpuStart(M); return; } }
-    M.holding = hum && (K.input.down('calm') || this.touchHold(M)) && M.breath > 0; M.hk = (M.hk || 0) + ((M.holding ? 1 : 0) - (M.hk || 0)) * Math.min(1, dt * 6); M.breath = clamp(M.breath + (M.holding ? -.45 : .22) * dt * (M.holding ? 1 / (1 + (M.up.calma || 0) * .3) : 1), 0, 1);
-    if (hum && M.fase === 'mira') {
+    if (M.fase === 'mira' || M.fase === 'mao') { M.clock -= dt; if (hum) { if (M.clock < 6 && !M.tempoDito) { M.tempoDito = 1; this.say(M, 'tempo'); } else if (M.clock > 8) M.tempoDito = 0; } if (M.clock <= 0 && hum) {   // tempo esgotado = falta: o rival joga com bola na mão
+      this.tempoEsgotado(M, true); return; } }
+    M.holding = ent && (K.input.down('calm') || this.touchHold(M)) && M.breath > 0; M.hk = (M.hk || 0) + ((M.holding ? 1 : 0) - (M.hk || 0)) * Math.min(1, dt * 6); M.breath = clamp(M.breath + (M.holding ? -.45 : .22) * dt * (M.holding ? 1 / (1 + (M.up.calma || 0) * .3) : 1), 0, 1);
+    if (ent && M.fase === 'mira') {
       const sp = (K.input.down('fine') ? 6 : 50) * Math.PI / 180 * K.sens() * dt;
       if (!M.spinOpen && !M.powDrag) { if (K.input.down('left')) M.ang -= sp; if (K.input.down('right')) M.ang += sp; if (K.input.stick && Math.abs(K.input.stick.x) > .2 && !K.input.down('left') && !K.input.down('right')) M.ang += K.input.stick.x * sp; }
       if (M.okBloq && !K.input.down('ok')) M.okBloq = false;   /* a tecla que fechou a explicação não carrega nem dá tacada (achado do QA 2.0) */
       if (!M.spinOpen && !M.okBloq && K.input.down('ok')) { M.charging = true; M.pow = clamp(M.pow + M.cargaDir * dt / 1.1, 0, 1); if (M.pow >= 1 || M.pow <= 0) M.cargaDir *= -1; }
       else if (M.charging) { M.charging = false; M.cargaDir = 1; if (M.pow > .03) this.shootNow(M); }
     }
-    if (hum && M.fase === 'mao') { const c = M.S.balls[0], v = 70 * dt; let nx = c.x, ny = c.y; if (K.input.down('left')) nx -= v; if (K.input.down('right')) nx += v; if (K.input.down('up')) ny -= v; if (K.input.down('down')) ny += v; if ((nx !== c.x || ny !== c.y) && PL.freeSpot(M.S, M.T, nx, ny)) { c.x = nx; c.y = ny; } }
-    if (!hum) {                                                                                            // CPU (ou bot de teste nos dois lados)
+    if (ent && M.fase === 'mao') { const c = M.S.balls[0], v = 70 * dt; let nx = c.x, ny = c.y; if (K.input.down('left')) nx -= v; if (K.input.down('right')) nx += v; if (K.input.down('up')) ny -= v; if (K.input.down('down')) ny += v; if ((nx !== c.x || ny !== c.y) && PL.freeSpot(M.S, M.T, nx, ny)) { c.x = nx; c.y = ny; } }
+    if (!hum && !M.mp) {                                                                                   // CPU (ou bot de teste nos dois lados)
       const lv = M.vez === 1 ? K.rivalNivel(M.rival, M.cfg) : (K.debug.botNivel || { erro: .3, pensa: 6, posicao: .5 });
       if (M.fase === 'mao') { const sp = K.ai.place(M, M.vez); const c = M.S.balls[0]; if (sp) { c.x = sp.x; c.y = sp.y; } c.in = false; M.fase = 'pensa'; M.aimT = 0; M.plan = null; M.gen = null; }
       if (M.fase === 'mira') M.fase = 'pensa';
@@ -1340,6 +1449,9 @@ K.defScene('partida', {
         if (M.aimT > (K.debug.fastCpu ? .1 : 1.1) && M.pow >= M.plan.pow - 1e-6) { M.ang = M.plan.ang; M.fase = 'mira'; M.pow = M.plan.pow; const save = M.bot; this.shootNow(M); M.bot = save; } }
     }
   },
+  /* tempo da tacada esgotado = falta de quem estava na vez; o outro joga com bola na mão. Online, quem estourou o relógio avisa o outro (local = true). */
+  tempoEsgotado(M, local) { const q = M.vez; M.faltas[q]++; this.msg(M, K.souEu(M, q) ? 'FALTA: TEMPO ESGOTADO' : M.mp ? 'FALTA DO ADVERSÁRIO: TEMPO ESGOTADO' : 'FALTA DO RIVAL: TEMPO ESGOTADO', P.pink, 3); K.sfx('falta'); this.cancel();
+    M.fase = K.turno(M, { segue: false, naMao: true, respot: [] }); M.clock = M.tempoMax; if (M.mp) { if (local) K.mp.envia({ t: 'tempo', n: M.tacadas }); } else this.cpuStart(M); },
   touchHold(M) { const b = UI.btns.find(x => x.id === 'respiro'); if (!b || (b.hidden && b.hidden())) return false; return Object.values(K.input.ptr).some(p => p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h); },
   /* fundo (1×): céu do planeta */
   draw(g) { const M = M0(), pl = REG.planet[M.cfg.planeta]; if (pl && pl.fundo) pl.fundo(g, K.time); else K.drawSpace(g, K.time); this.drawBarra(g); },
@@ -1351,7 +1463,7 @@ K.defScene('partida', {
     if (T.movers && !T.moversProprios) K.drawMovers(h, { ox: MV.ox * k, oy: MV.oy * k, s: MV.s * k }, PL.moversAt(T, M.S));   // rebatedores móveis: desenho padrão (a mesa pode trazer o seu: moversProprios)
     const rr = M.rp * k; h.fillStyle = 'rgba(4,6,18,.4)';
     for (const b of M.S.balls) { if (b.in) continue; const p = toS(b.x, b.y); h.beginPath(); h.ellipse(p.x * k + 2, p.y * k + 3, rr * 1.05, rr * .82, 0, 0, TAU); h.fill(); }   // sombra lisa
-    const meu = this.human(M) && M.vez === 0 && (M.fase === 'mira' || M.fase === 'mao') && M.grupos[0] ? (() => { const L = M.regra.meus ? M.regra.meus(M, 0) : []; return new Set(L.length ? L : [8]); })() : null;
+    const eu = M.mp ? M.mp.eu : 0, meu = this.human(M) && M.vez === eu && (M.fase === 'mira' || M.fase === 'mao') && M.grupos[eu] ? (() => { const L = M.regra.meus ? M.regra.meus(M, eu) : []; return new Set(L.length ? L : [8]); })() : null;
     for (const b of M.S.balls) { if (b.in) continue; const p = toS(b.x, b.y), cv = M.br[b.id], q = cv.q || 1, w = cv.width / q, X = p.x * k, Y = p.y * k;
       if (meu && meu.has(b.id)) { h.strokeStyle = 'rgba(182,255,59,' + (.55 + .3 * Math.sin(K.time * 5)) + ')'; h.lineWidth = 1.2; h.beginPath(); h.arc(X, Y, rr + 2.2, 0, TAU); h.stroke(); }   // anel nas SUAS bolas, na sua vez
       h.imageSmoothingEnabled = true; h.drawImage(cv, X - w / 2, Y - w / 2, w, w); h.imageSmoothingEnabled = false;
@@ -1384,7 +1496,7 @@ K.defScene('partida', {
         const ex = x + Math.cos(ang) * lim, ey = y + Math.sin(ang) * lim; seg([x, y], [ex, ey], cor, lw); if (hb && hb.t <= Math.min(len, w.t)) { const g2 = S2([ex, ey]); h.lineWidth = 1; h.beginPath(); h.arc(g2[0], g2[1], rp, 0, TAU); h.stroke(); return; }
         if (lim >= len || w.t > 1e8) return; len -= lim; const vx = Math.cos(ang), vy = Math.sin(ang), d = vx * w.nx + vy * w.ny; ang = Math.atan2(vy - 2 * d * w.ny, vx - 2 * d * w.nx); x = ex; y = ey; } };
     h.lineCap = 'round';
-    if (SAVE.opt.guia) {
+    if (SAVE.opt.guia && !(M.mp && !this.human(M))) {   // online: na vez do outro só se vê o taco dele, sem a linha de ajuda
       const hit = PL.ray(M.S, c.x, c.y, a, 0), wall = PL.rayWallN(M.T, c.x, c.y, a), hitOk = hit && hit.t < wall.t, lim = G >= 2 ? 1e9 : 60 + G * 40, L = Math.min(lim, hitOk ? hit.t : wall.t);
       const e = [c.x + dx * L, c.y + dy * L]; h.strokeStyle = 'rgba(244,248,255,.9)'; h.lineWidth = G >= 2 ? 1.4 : 1.5; h.setLineDash(G >= 2 ? [] : [5, 4]); h.beginPath(); h.moveTo(X + dx * (rp + 2), Y + dy * (rp + 2)); const E = S2(e); h.lineTo(E[0], E[1]); h.stroke(); h.setLineDash([]);
       if (hitOk && hit.t <= lim) { const gx = c.x + dx * hit.t, gy = c.y + dy * hit.t, gs = S2([gx, gy]); h.strokeStyle = 'rgba(244,248,255,.95)'; h.lineWidth = 1.5; h.beginPath(); h.arc(gs[0], gs[1], rp, 0, TAU); h.stroke();   // bola-fantasma
@@ -1396,7 +1508,7 @@ K.defScene('partida', {
       else if (!hitOk && G >= 2 && wall.t < 1e8) { const vx = dx, vy = dy, d = vx * wall.nx + vy * wall.ny, ra = Math.atan2(vy - 2 * d * wall.ny, vx - 2 * d * wall.nx); path(e[0], e[1], ra, 22 * (1 + .3 * Math.max(0, G - 2)), 0, 'rgba(244,248,255,.6)', 1.2, 0); }   // branca na tabela: mostra a volta
     }
     const back = rp + 4 + M.pow * 44;
-    K.drawCue(h, X - dx * back, Y - dy * back, -dx, -dy, 175, M.vez === 0 ? M.taco : M.tacoRival, 1);   // cada rival joga com o SEU taco (0.3.2), nunca com o seu
+    K.drawCue(h, X - dx * back, Y - dy * back, -dx, -dy, 175, M.mp ? M.skin[M.vez] : M.vez === 0 ? M.taco : M.tacoRival, 1);   // cada rival joga com o SEU taco (0.3.2), nunca com o seu
   },
   /* bolas que FALTAM de cada jogador (ids), na ordem do HUD; 8 sozinha quando acabou o grupo; null enquanto a mesa está aberta */
   faltam(M, j) { if (!M.grupos[j]) return null; const L = M.S.balls.filter(b => !b.in && K.grupo(b.id) === M.grupos[j]).map(b => b.id); return L.length ? L : [8]; },
@@ -1404,7 +1516,7 @@ K.defScene('partida', {
   hudBola(j, i) { const W = K.v.W, st = HUDR * 2 + 1.6; return { x: j === 0 ? 4 + DX() + HUDR + i * st : W - 4 - DX() - HUDR - i * st, y: BAR - 3 - HUDR }; },
   /* HUD das bolas na camada HI-RES, com o mesmo polimento da mesa: bola lisa 4× e número num círculo branco bem legível (0.3.1) */
   drawHudBolas(h, M) { const k = 2, rr = HUDR * k;
-    [0, 1].forEach(j => { const L = this.faltam(M, j); if (!L) return; L.forEach((id, i) => { const p = this.hudBola(j, i), X = p.x * k, Y = p.y * k, cv = M.bh[id], w = cv.width / (cv.q || 1);
+    [0, 1].forEach(j => { const L = this.faltam(M, j); if (!L) return; L.forEach((id, i) => { const p = this.hudBola(this.lado(M, j), i), X = p.x * k, Y = p.y * k, cv = M.bh[id], w = cv.width / (cv.q || 1);
       h.imageSmoothingEnabled = true; h.drawImage(cv, X - w / 2, Y - w / 2, w, w); h.imageSmoothingEnabled = false;
       if (id) { const rd = rr * .58; h.fillStyle = '#F7F9FF'; h.beginPath(); h.arc(X, Y, rd, 0, TAU); h.fill();
         h.fillStyle = '#11131F'; h.font = 'bold ' + (rd * 1.5).toFixed(2) + 'px Arial, sans-serif'; h.textAlign = 'center'; h.textBaseline = 'middle'; h.fillText(String(id), X, Y + rd * .08); } }); });
@@ -1417,11 +1529,11 @@ K.defScene('partida', {
   drawBarra(g) { K.rect(g, 0, 0, K.v.W, BAR, P.ink); K.rect(g, 0, BAR - 1, K.v.W, 1, P.line2); },
   drawHud(g, M) {
     const W = K.v.W, H = K.v.H, touch = K.input.last === 'touch';
-    [0, 1].forEach(j => { const left = j === 0, x = left ? 4 + DX() : W - 4 - DX(), act = M.vez === j && M.fase !== 'fim';
+    [0, 1].forEach(j => { const left = this.lado(M, j) === 0, x = left ? 4 + DX() : W - 4 - DX(), act = M.vez === j && M.fase !== 'fim';
       K.txt(g, M.quem[j], x, 0, { al: left ? 'l' : 'r', c: act ? P.lime : P.grey });   // 0.3.5: 1 px acima, para a bola de baixo não encostar no nome
       if (!M.grupos[j]) K.txt(g, M.aberta ? 'mesa aberta' : '', x, BAR - 12, { al: left ? 'l' : 'r', c: P.dim }); });   // as bolas em si vão na camada hi-res (drawHudBolas)
     const t = clamp(M.clock / M.tempoMax, 0, 1); K.rect(g, W / 2 - 30, 4, 60, 3, P.dim); K.rect(g, W / 2 - 30, 4, Math.round(60 * t), 3, t < .25 ? P.pink : P.line);
-    if (!(M.msgT > 0) && !M.pausa) K.txt(g, (M.vez === 0 ? (M.fase === 'mao' ? 'SUA VEZ · BOLA NA MÃO' : 'SUA VEZ') : M.fase === 'pensa' && !M.plan ? 'RIVAL PENSANDO...' : 'VEZ DO RIVAL') + (M.T.faseAtual && M.T.faseAtual.nome ? ' · ' + M.T.faseAtual.nome : ''), W / 2, 12, { al: 'c', c: M.vez === 0 ? P.lime : P.gold });
+    if (!(M.msgT > 0) && !M.pausa) K.txt(g, (this.human(M) ? (M.fase === 'mao' ? 'SUA VEZ · BOLA NA MÃO' : 'SUA VEZ') : M.mp ? (M.mp.espera > 1.2 && M.fase === 'rolando' ? 'SINCRONIZANDO...' : 'VEZ DE ' + M.rival.nome) : M.fase === 'pensa' && !M.plan ? 'RIVAL PENSANDO...' : 'VEZ DO RIVAL') + (M.T.faseAtual && M.T.faseAtual.nome ? ' · ' + M.T.faseAtual.nome : ''), W / 2, 12, { al: 'c', c: this.human(M) ? P.lime : P.gold });
     // calha da esquerda: barra F (força); no toque é a zona de puxar para baixo
     const BXD_ = BXD(), fx = BXD_ + BW / 2; K.panel(g, BXD_, BAR + 6, BW, 126, { grad: false, line: M.barDrag || M.grab ? P.lime : undefined }); K.rect(g, BXD_ + 3, BAR + 9, BW - 6, 120, P.ink); const ph = Math.round(118 * M.pow); for (let i = 0; i < ph; i += 2) K.rect(g, BXD_ + 4, BAR + 9 + i, BW - 8, 1, i > 100 ? P.pink : i > 60 ? P.gold : P.lime); K.txt(g, 'F', fx, BAR + 134, { al: 'c', c: P.grey });
     if (touch && this.human(M) && M.fase === 'mira' && !M.barDrag && !M.grab) K.txt(g, '↓', fx, BAR + 148, { al: 'c', c: (K.time * 2 | 0) % 2 ? P.lime : P.dim });
@@ -1445,6 +1557,110 @@ K.defScene('partida', {
 /* céu estrelado padrão (3 camadas que piscam; gráfico baixo = 1 camada parada) */
 K.drawSpace = (g, t) => { K.bands(g, 0, 0, K.v.W, K.v.H, '#05071A', '#16113A', 10); const r = rng(77), n = K.q() === 0 ? 60 : 140;
   for (let i = 0; i < n; i++) { const x = r() * K.v.W, y = r() * K.v.H, z = r(), tw = K.q() > 0 ? Math.sin(t * (1 + z * 3) + i) > .7 : false; K.rect(g, (x + t * z * 4 * (K.q() > 0)) % K.v.W, y, 1, 1, tw ? '#FFFFFF' : z > .7 ? '#9FB4FF' : '#4A5578'); } };
+
+/*==ENGINE:net-room==  JGK-NET · camada 2 (genérica, serve a qualquer jogo): modos, times e sala.
+ * Não sabe nada de FPS: só jogadores, vagas, times e prontos. A ponte de cada jogo (ex.: 11-mp-fps.js) decide o que é uma "partida".
+ * MODOS: K.net.MODES[id] = {nome, teams (nº de times), per (jogadores por time), on (aparece no menu nesta versão)}.
+ *   'ffa4' = 4 times de 1 (cada um por si). O 1x1 é só "2 times de 1": o 2x2 usa EXATAMENTE o mesmo caminho de código.
+ * TIMES: K.net.TEAMS[i] = {nome, cor} (cor do placar, do minimapa e da roupa do palito). */
+K.net = K.net || {};
+K.net.MAX_PLAYERS = 8;
+K.net.MODES = {
+  '1x1': { nome: '1 contra 1', teams: 2, per: 1, on: true },
+  '2x2': { nome: '2 contra 2', teams: 2, per: 2, on: false },
+  '3x3': { nome: '3 contra 3', teams: 2, per: 3, on: false },
+  '4x4': { nome: '4 contra 4', teams: 2, per: 4, on: false, bigMap: true },
+  'ffa4': { nome: 'Cada um por si (4)', teams: 4, per: 1, on: false }
+};
+K.net.TEAMS = [{ nome: 'Azul', cor: '#2D6CDF' }, { nome: 'Vermelho', cor: '#E5383B' }, { nome: 'Verde', cor: '#2FB36A' }, { nome: 'Amarelo', cor: '#FFD93D' }];
+K.net.modeMax = m => { const M = K.net.MODES[m]; return M ? Math.min(K.net.MAX_PLAYERS, M.teams * M.per) : 2; };
+/* distribui vagas e times: jogador i vai para o time com menos gente (empate: o de menor índice). Devolve a lista nova (não muda a entrada). */
+K.net.assignTeams = (players, mode) => {
+  const M = K.net.MODES[mode] || K.net.MODES['1x1'], cnt = new Array(M.teams).fill(0), out = [];
+  for (const p of players) { const q = Object.assign({}, p); if (q.team === undefined || q.team >= M.teams || cnt[q.team] >= M.per) { let t = 0; for (let i = 1; i < M.teams; i++) if (cnt[i] < cnt[t]) t = i; q.team = t; } cnt[q.team]++; out.push(q); }
+  out.forEach((q, i) => { q.slot = i; }); return out;
+};
+
+/* ---------------------------------------------------------------- SALA (anfitrião autoritativo, estrela)
+ * K.net.app = {id:'pedrada', v:K.version, proto:1}: o id da sala no signaling é app.id + versão (maior+menor) + '-' + CÓDIGO (ex.: 'pedrada12-K7QX'),
+ *   então versões diferentes nem se encontram; o 'hello' confere de novo (versão e protocolo).
+ * Anfitrião: await K.net.host({name, mode, level, goal}) → sala com código. Convidado: await K.net.join('K7QX', nome).
+ * Eventos (K.net.on): 'room' (sala mudou) · 'join'(p) · 'left'(id, motivo) · 'start'(msg) · 'msg'(m, deId, rel) · 'hostLeft'(motivo) · 'error'(e)
+ * Envio: K.net.send(paraId, obj, rel) · K.net.broadcast(obj, rel) (anfitrião) · K.net.toHost(obj, rel) (convidado). Jogadores: id 0 = anfitrião. */
+NET.app = { id: K.id || 'jgk', v: K.version, proto: 1 };
+NET.CODE_A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   /* sem 0/O/1/I/L */
+NET.newCode = () => { let s = ''; for (let i = 0; i < 4; i++) s += NET.CODE_A[(Math.random() * NET.CODE_A.length) | 0]; return s; };
+NET.cleanCode = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1').split('').filter(ch => NET.CODE_A.includes(ch)).join('').slice(0, 4);
+NET.peerId = code => NET.app.id + String(NET.app.v).split('.').slice(0, 2).join('') + '-' + code;
+NET.room = null; NET.role = null; NET.me = -1;
+const NR = { S: null, links: {}, host: null, nextId: 1, pingT: 0 };
+const roomPub = () => JSON.parse(JSON.stringify(NET.room));
+NET.broadcast = (obj, rel, except) => { for (const k in NR.links) { const L = NR.links[k]; if (L.open && L.pid !== undefined && L.pid !== except) L.send(obj, rel); } };
+NET.send = (id, obj, rel) => { if (NET.role === 'guest') { if (NR.host && NR.host.open) NR.host.send(obj, rel); return; } for (const k in NR.links) { const L = NR.links[k]; if (L.pid === id && L.open) { L.send(obj, rel); return; } } };
+NET.toHost = (obj, rel) => { if (NR.host && NR.host.open) NR.host.send(obj, rel); };
+NET.rtt = id => { if (NET.role === 'guest') return NR.host ? NR.host.rtt : 0; for (const k in NR.links) if (NR.links[k].pid === id) return NR.links[k].rtt; return 0; };
+const roomChanged = () => { if (NET.role !== 'host') return; NET.room.players = K.net.assignTeams(NET.room.players, NET.room.mode); NET.broadcast({ t: 'room', room: roomPub() }, true); NET.emit('room', NET.room); };
+NET.host = async o => {
+  NET.leave(true); o = o || {}; let S = null, code = null;
+  for (let i = 0; i < 6 && !S; i++) { code = NET.newCode(); try { S = await NET.signal(NET.peerId(code)); } catch (e) { if (e.why !== 'id') throw e; } }
+  if (!S) throw { why: 'sinal', msg: 'não achei código livre' };
+  NR.S = S; NR.links = {}; NR.nextId = 1; NET.role = 'host'; NET.me = 0; NET.active = true;
+  NET.room = { code, mode: o.mode || '1x1', max: NET.modeMax(o.mode || '1x1'), level: o.level || 'sorteio', goal: o.goal || 10, st: 'lobby', players: [{ id: 0, name: o.name || 'Anfitrião', ready: true, host: true }] };
+  NET.room.players = NET.assignTeams(NET.room.players, NET.room.mode);
+  S.on(m => {
+    if (m.type === 'CLOSED') { NET.emit('error', { why: 'sinal', msg: 'conexão com o servidor de sala caiu' }); return; }
+    if (!m.src) return; let L = NR.links[m.src];
+    if (!L && m.type === 'OFFER') { L = NR.links[m.src] = NET.link(S, m.src, false); L.onmsg = (msg, rel) => hostMsg(L, msg, rel); L.onclose = why => { delete NR.links[m.src]; if (L.pid !== undefined) { NET.room.players = NET.room.players.filter(p => p.id !== L.pid); roomChanged(); NET.emit('left', L.pid, why); } }; }
+    if (L) L.signal(m);
+  });
+  NET.emit('room', NET.room); return NET.room;
+};
+function hostMsg(L, m, rel) {
+  if (m.t === 'hello') {
+    const R = NET.room, deny = why => { L.sendNow({ t: 'deny', why }, true); setTimeout(() => L.close('recusado'), 300); };
+    if (m.app !== NET.app.id || m.v !== NET.app.v || m.proto !== NET.app.proto) return deny('versao');
+    if (R.st !== 'lobby') return deny('em_jogo'); if (R.players.length >= R.max) return deny('cheia');
+    L.pid = NR.nextId++; const p = { id: L.pid, name: String(m.name || 'Convidado').slice(0, 16), ready: false }; R.players.push(p);
+    R.players = NET.assignTeams(R.players, R.mode); L.send({ t: 'welcome', you: L.pid, room: roomPub() }, true); roomChanged(); NET.emit('join', p); return;
+  }
+  if (L.pid === undefined) return;
+  if (m.t === 'ready') { const p = NET.room.players.find(q => q.id === L.pid); if (p) { p.ready = !!m.on; roomChanged(); } return; }
+  if (m.t === 'bye') { L.close('saiu'); return; }
+  NET.emit('msg', m, L.pid, rel);
+}
+NET.join = (code, name) => new Promise(async (res, rej) => {
+  NET.leave(true); code = NET.cleanCode(code); if (code.length !== 4) { rej({ why: 'codigo' }); return; }
+  let S; try { S = await NET.signal('g' + NET.rid(12)); } catch (e) { rej(e); return; }
+  const peer = NET.peerId(code), L = NET.link(S, peer, true); NR.S = S; NR.host = L; NET.role = 'guest'; NET.active = true; let done = false;
+  const fail = e => { if (done) return; done = true; clearTimeout(to); NET.leave(true); rej(e); };
+  const to = setTimeout(() => fail({ why: L.open ? 'sem_resposta' : L.answered ? 'rede' : 'mudo' }), NET.cfg.joinTimeout);
+  S.on(m => { if (m.type === 'EXPIRE' && m.src === peer && !L.open) fail({ why: 'sala' }); else if (m.src === peer) L.signal(m); });
+  L.onopen = () => L.send({ t: 'hello', app: NET.app.id, v: NET.app.v, proto: NET.app.proto, name: name || 'Convidado' }, true);
+  L.onclose = why => { if (!done) fail({ why: why === 'rede' || why === 'mudo' ? why : 'sala' }); else { NET.emit('hostLeft', why); } };
+  L.onmsg = (m, rel) => {
+    if (m.t === 'welcome') { done = true; clearTimeout(to); NET.me = m.you; NET.room = m.room; try { S.close(); } catch (e) {} NET.emit('room', NET.room); res(NET.room); return; }
+    if (m.t === 'deny') { fail({ why: m.why }); return; }
+    if (m.t === 'room') { NET.room = m.room; NET.emit('room', NET.room); return; }
+    if (m.t === 'start') { NET.room = m.room || NET.room; NET.emit('start', m); return; }
+    if (m.t === 'lobby') { NET.room = m.room || NET.room; NET.emit('lobby', m); NET.emit('room', NET.room); return; }
+    NET.emit('msg', m, 0, rel);
+  };
+});
+NET.setReady = on => { if (NET.role === 'guest') NET.toHost({ t: 'ready', on: !!on }, true); else if (NET.room) { NET.room.players[0].ready = true; roomChanged(); } };
+NET.setRoom = patch => { if (NET.role !== 'host' || !NET.room) return; Object.assign(NET.room, patch); if (patch.mode) NET.room.max = NET.modeMax(patch.mode); roomChanged(); };
+NET.allReady = () => !!NET.room && NET.room.players.length >= 2 && NET.room.players.every(p => p.ready);
+NET.startGame = extra => { if (NET.role !== 'host') return; NET.room.st = 'game'; const m = Object.assign({ t: 'start', room: roomPub() }, extra || {}); NET.broadcast(m, true); NET.emit('start', m); };
+NET.backToLobby = () => { if (NET.role !== 'host' || !NET.room) return; NET.room.st = 'lobby'; for (const p of NET.room.players) p.ready = !!p.host; NET.broadcast({ t: 'lobby', room: roomPub() }, true); roomChanged(); };
+/* sair: avisa, fecha links e o signaling. quiet = sem eventos (usado ao entrar/criar de novo) */
+NET.leave = quiet => {
+  if (NET.role === 'guest' && NR.host) { NR.host.sendNow({ t: 'bye' }, true); }
+  if (NET.role === 'host') NET.broadcast({ t: 'bye' }, true);
+  const ls = Object.values(NR.links).concat(NR.host ? [NR.host] : []); NR.links = {}; NR.host = null; for (const L of ls) { L.onclose = null; setTimeout(() => L.close('saiu'), 150); }
+  if (NR.S) { NR.S.close(); NR.S = null; } const had = NET.role; NET.room = null; NET.role = null; NET.me = -1; NET.active = false; if (K.net.bgClock) K.net.bgClock.stop(); if (had && !quiet) NET.emit('closed');
+};
+/* ping de todos os links 1×/s (rtt em L.rtt) — chamado pelo laço do jogo via K.net.tick */
+NET.tick = dt => { if (!NET.active) return; NR.pingT -= dt; if (NR.pingT > 0) return; NR.pingT = 1; for (const k in NR.links) if (NR.links[k].open) NR.links[k].ping(); if (NR.host && NR.host.open) NR.host.ping(); };
+window.addEventListener('pagehide', () => { if (NET.active) NET.leave(true); });
 
 /*==ENGINE:arte-mesa==  ARTE DA MESA E DAS BOLAS na camada HI-RES 2× (pedido do Pedro, 2026-11-21: pixel art polida, sem ruído nem serrilhado, bolas lisas,
  * a mesa é SEMPRE o gráfico em maior destaque).  Regras desta arte:
@@ -1839,6 +2055,223 @@ D.up = (id, n) => { if (!SAVE.game) K.newGame(); SAVE.game.up[id] = n; };
 D.planets = () => { if (!SAVE.game) K.newGame(); K.planets().forEach(pl => pl.partidas.forEach(p => SAVE.game.vencidas[p.id] = 1)); };
 /* física isolada (sem cena): D.sim(mesa, bolas, ang, pow) → estado final, para testes de mesa */
 D.sim = (mesa, balls, deg, pow, fx, max) => { const T = PL.prep(REG.table[mesa]); const S = { balls: balls.map(b => Object.assign({ vx: 0, vy: 0, in: false, f: 0, s: 0 }, b)), t: 0, log: [] }; PL.shoot(S, deg * Math.PI / 180, pow, fx); PL.simulate(S, T, max || 15); return S; };
+
+/*==ENGINE:mp-ponte==  PONTE DA SINUCA para o JGK-NET (2.1.0): partida online 1×1, por turnos. Usa só a conexão e a sala (08/09); a camada de sincronia em tempo real (10-net-sync)
+ * não faz falta: a sinuca é determinística e por turnos, então só vão pela rede os EVENTOS da partida.
+ * MODELO (anfitrião autoritativo, igual ao resto do JGK-NET):
+ *   · assentos: anfitrião = 0, convidado = 1 (K.net.me). Cada tela se desenha com "eu" à esquerda (K.scenes.partida.lado).
+ *   · quem atira manda a tacada { n, a (ângulo), p (força), f, s (efeito), c (soma de conferência da mesa) }; os DOIS lados simulam igual (06-pool.js é determinístico);
+ *   · o ANFITRIÃO decide o fim da tacada: manda a mesa dele (`fim`, o estado S de ANTES do julgamento); o convidado troca a mesa pela dele e julga com o MESMO código
+ *     (regra.avaliar com a foto de antes). Assim as duas telas nunca divergem, mesmo que o ponto flutuante dê um bit de diferença entre navegadores;
+ *   · bola na mão (`mao`: x, y) e tempo esgotado (`tempo`) também são eventos; a mira do outro chega a ~12 Hz no canal rápido (`mira`) só para desenhar o taco dele;
+ *   · tudo que chega fora de hora (a tacada do outro antes de eu julgar a anterior) espera numa fila e entra em ordem.
+ * IGUALDADE (pedido do Pedro, 2026-11-28): online todos jogam com os atributos no MÁXIMO (K.MP.up) e o taco é só o desenho (skin) do taco ativo da campanha de cada um;
+ * atributo de taco e upgrades valem SÓ na campanha. Sem créditos, sem taco liberado, sem estatística de campanha.
+ * Telas: 13-mp-cenas.js. Testes: tools/mpcheck.js (dois Chromes) e tools/netreal.js (servidor de salas de verdade, lição 135). */
+/* atributos fixos do modo online: upgrades no nível 3 (o máximo da campanha) e taco neutro (força 1, efeito 1, mira 0): ninguém leva vantagem do save */
+K.MP = { up: { mira: 3, tempo: 3, calma: 3 }, taco: { id: 'mp', nome: 'Taco', forca: 1, mira: 0, efeito: 1, cor: '#C8D3E6' } };
+const MPX = K.mp = {};
+SAVE.mp = SAVE.mp || {};
+const NICK_A = ['Cometa', 'Quasar', 'Pulsar', 'Astro', 'Órbita', 'Eclipse', 'Foguete', 'Galáxia', 'Nébula', 'Lunar'], NICK_B = ['Veloz', 'Certeiro', 'Zen', 'Maluco', 'Ligeiro', 'Esperto', 'Bravo', 'Fera', 'Astuto', 'Craque'];   // até 16 letras (limite do nome na sala)
+K.mpNick = () => { if (!SAVE.mp.nick) { SAVE.mp.nick = pick(NICK_A) + ' ' + pick(NICK_B); K.persist(); } return SAVE.mp.nick; };
+K.mpNickNew = () => { let n; do { n = pick(NICK_A) + ' ' + pick(NICK_B); } while (n === SAVE.mp.nick); SAVE.mp.nick = n; K.persist(); return n; };
+/* o taco ativo da campanha (só o desenho) */
+K.mpCue = () => { K.cuesPrep(); const id = SAVE.game && SAVE.game.taco; return REG.cue[id] ? id : 'padrao'; };
+/* mesas do modo online: todas as das partidas dos planetas LANÇADOS, sem trava de campanha */
+K.mpMesas = () => { const out = []; K.planets().filter(pl => !pl.emBreve).forEach(pl => pl.partidas.forEach(p => { if (REG.table[p.mesa] && !out.some(o => o.id === p.mesa)) out.push({ id: p.mesa, nome: REG.table[p.mesa].nome || p.mesa, planeta: pl.nome, plId: pl.id, regra: pl.regra }); })); return out; };
+K.mpMesa = id => K.mpMesas().find(m => m.id === id) || K.mpMesas()[0];
+const outro = () => 1 - K.net.me;
+/* envio: reliable por padrão; fast = canal sem reenvio (só a mira) */
+MPX.envia = (obj, fast) => { if (K.net.active && K.net.room) K.net.send(outro(), obj, !fast); };
+const soma = M => Math.round(M.S.balls.reduce((a, b) => a + (b.in ? 0 : b.x * 3 + b.y * 7 + 1), 0) * 1000);   // conferência da mesa antes de cada tacada (tem que ser igual nos dois lados)
+MPX.tacada = (M, ang, pow, fx) => MPX.envia({ t: 'tacada', n: M.tacadas, a: ang, p: pow, f: fx.f, s: fx.s, c: soma(M) });
+MPX.fim = M => { MPX.envia({ t: 'fim', n: M.tacadas, S: M.S }); };   // anfitrião: a mesa ao parar, ANTES de julgar (o convidado julga igual)
+/* mensagens da partida */
+K.net.on('msg', (m, de) => {
+  if (!m || !m.t) return; const M = K.G;
+  if (m.t === 'perfil' && K.net.role === 'host' && K.net.room) {   // lobby: o convidado manda o taco ativo dele (só o desenho)
+    K.cuesPrep(); const p = K.net.room.players.find(q => q.id === de); if (p) { p.cue = REG.cue[m.cue] ? m.cue : 'padrao'; K.net.setRoom({}); } return; }
+  if (K.sceneName !== 'partida' || !M || !M.mp) return;
+  /* 2.1.0 (QA): nada que chega da rede entra sem conferir tipo e faixa (número finito, efeito em [-1,1], mesa com as mesmas bolas): um valor torto nunca vira NaN na mira nem trapaça no efeito */
+  const fin = Number.isFinite, T = M.T, bom = fin(m.n) || m.t === 'mira';
+  if (m.t === 'tacada') { if (!(bom && fin(m.a) && fin(m.p) && fin(m.f) && fin(m.s) && fin(m.c))) { M.mp.desync++; return; } M.mp.fila.push({ t: 'tacada', n: m.n, a: m.a, p: clamp(m.p, .02, 1), f: clamp(m.f, -1, 1), s: clamp(m.s, -1, 1), c: m.c }); }
+  else if (m.t === 'mao') { if (!(fin(m.x) && fin(m.y) && m.x >= 0 && m.y >= 0 && m.x <= T.w && m.y <= T.h)) { M.mp.desync++; return; } M.mp.fila.push({ t: 'mao', n: m.n, x: m.x, y: m.y }); }
+  else if (m.t === 'tempo') M.mp.fila.push({ t: 'tempo', n: m.n });
+  else if (m.t === 'fim') { const S = m.S; if (!(m.n === M.tacadas && S && Array.isArray(S.balls) && S.balls.length === M.S.balls.length && Array.isArray(S.log) && fin(S.t) && S.balls.every(b => b && fin(b.x) && fin(b.y) && fin(b.vx) && fin(b.vy)))) { M.mp.desync++; console.warn('[mp] fim recusado'); return; } M.mp.fim = m; }
+  else if (m.t === 'mira') { if (!(fin(m.a) && fin(m.p) && fin(m.f) && fin(m.s))) return; M.mp.mira = { a: m.a, p: clamp(m.p, 0, 1), f: clamp(m.f, -1, 1), s: clamp(m.s, -1, 1), b: Array.isArray(m.b) && fin(m.b[0]) && fin(m.b[1]) ? [m.b[0], m.b[1]] : null }; }
+});
+/* a cada passo da partida online: fila de eventos do outro, mira do outro e mira minha */
+MPX.tick = (M, dt, hum) => {
+  const mp = M.mp, sc = K.scenes.partida; mp.ping = K.net.rtt(outro()) || 0;
+  const m = mp.fila[0];
+  if (m && hum) { if (M.fase === 'mira' || M.fase === 'mao') { mp.fila.shift(); mp.desync++; console.warn('[mp] evento do outro na minha vez, descartado', m.t); } }   // com a minha jogada ainda rolando (esperando o fim do anfitrião) o evento do outro só espera na fila
+  else if (m) {
+    if (m.t === 'tacada' && M.fase === 'mira') { mp.fila.shift(); if (m.n !== M.tacadas || m.c !== soma(M)) { mp.desync++; console.warn('[mp] mesa diferente antes da tacada', m.n, M.tacadas, m.c, soma(M)); }
+      mp.mira = null; sc.fire(M, m.a, m.p, { f: m.f, s: m.s }, m.p); }
+    else if (m.t === 'mao' && M.fase === 'mao') { mp.fila.shift(); const c = M.S.balls[0]; c.x = m.x; c.y = m.y; c.in = false; M.fase = 'mira'; M.clock = M.tempoMax; mp.mira = null; K.sfx('ui_ok'); }
+    else if (m.t === 'tempo' && (M.fase === 'mira' || M.fase === 'mao')) { mp.fila.shift(); mp.mira = null; sc.tempoEsgotado(M, false); }
+  }
+  if (M.fase !== 'mira' && M.fase !== 'mao') return;
+  if (hum && !M.pausa) {   // a minha mira vai para o outro desenhar o meu taco
+    mp.tMira -= dt; if (mp.tMira <= 0) { mp.tMira = .08; const c = M.S.balls[0]; MPX.envia({ t: 'mira', a: M.ang, p: M.pow, f: M.fx.f, s: M.fx.s, b: M.fase === 'mao' ? [c.x, c.y] : null }, true); } }
+  else if (!hum && mp.mira) {   // o taco do outro segue a mira que ele manda (suave)
+    const r = mp.mira, k = Math.min(1, dt * 14); M.ang += angDiff(M.ang, r.a) * k; M.pow += (r.p - M.pow) * k; M.fx = { f: r.f, s: r.s };
+    if (M.fase === 'mao' && r.b) { const c = M.S.balls[0]; c.x = r.b[0]; c.y = r.b[1]; c.in = false; }
+  }
+};
+/* o outro saiu ou a conexão caiu no meio da partida: vitória por W.O. */
+const saiu = () => { const M = K.G; if (K.sceneName === 'partida' && M && M.mp && M.fase !== 'fim') { M.mp.wo = true; K.scenes.partida.end(M, M.mp.eu, 'O ADVERSÁRIO SAIU: VITÓRIA POR W.O.'); } };
+K.net.on('hostLeft', () => { saiu(); K.net.leave(true); });   // convidado: o anfitrião foi embora, a sala acabou (rede inativa, K.canReload volta)
+K.net.on('left', saiu);
+/* começar a partida: o anfitrião decide mesa, semente e quem quebra; os dois recebem o mesmo cfg e abrem a partida ao mesmo tempo */
+MPX.comecar = () => {
+  const R = K.net.room; if (!R || K.net.role !== 'host' || !K.net.allReady()) return false; if (R.st !== 'lobby') return true;   // 2º clique em COMEÇAR (a partida já foi pedida): ignora
+  K.cuesPrep();
+  const ps = R.players.slice().sort((a, b) => a.id - b.id), mesa = K.mpMesa(R.level);
+  MPX.rodada = (MPX.rodada || 0) + 1;
+  K.net.startGame({ cfg: { mesa: mesa.id, planeta: mesa.plId, regra: mesa.regra || null, semente: (Date.now() ^ (Math.random() * 65536)) & 0xffff || 1, comeca: (MPX.rodada - 1) % 2, nomes: ps.map(p => String(p.name).replace(/[^A-Za-zÀ-ÿ0-9 ]/g, '').slice(0, 16) || 'JOGADOR'), cues: ps.map(p => p.cue || 'padrao') } });
+  return true;
+};
+const abre = m => { const c = m.cfg; if (!c || K.sceneName !== 'mplobby') return;
+  K.partida({ cenario: c.planeta, mesa: c.mesa, regra: c.regra || undefined, semente: c.semente, comeca: c.comeca, mp: { eu: K.net.me, nomes: c.nomes, cues: c.cues }, depois: res => K.go('mpresultado', res) }); };
+K.net.on('start', abre);
+
+/*==ENGINE:mp-cenas==  TELAS DO MULTIPLAYER (2.1.0), no molde das cenas do jogo (framebuffer 384×216, botões do K.ui, foco por teclado/gamepad):
+ *   'mpmenu'       CRIAR SALA · ENTRAR COM CÓDIGO · seu nome (trocar) · taco ativo (só o desenho)
+ *   'mpjoin'       código de 4 letras: caixas + teclado na tela (toque) + teclado físico + colar (código ou link ?sala=)
+ *   'mplobby'      sala: código, link copiável, os dois jogadores (nome, taco, pronto), a MESA (o anfitrião escolhe entre todas as dos planetas lançados) e COMEÇAR / ESTOU PRONTO
+ *   'mpresultado'  vitória/derrota, números da partida e REVANCHE (volta à sala, quem quebra alterna)
+ * Link de convite: ?sala=K7QX abre direto a tela de entrar. Mensagens de erro em português claro (rede bloqueada sem TURN, sala cheia, versão diferente...).
+ * Regra do modo: todas as mesas liberadas, atributos iguais (K.MP), taco só visual, sem créditos. Texto público não cita outros jogos. */
+const NET_ERR = {
+  sala: 'Sala não encontrada. Confira o código, veja se a sala ainda está aberta e se os dois têm a mesma versão do jogo (esta é a v' + K.version + ').', cheia: 'Essa sala já está cheia.', em_jogo: 'A partida dessa sala já começou.',
+  versao: 'Versões diferentes do jogo: os dois precisam da mesma versão (esta é a v' + K.version + ').', codigo: 'O código tem 4 letras.',
+  rede: 'Não deu para conectar direto com o outro jogador. Algumas redes (4G, Wi-Fi de empresa ou de escola) bloqueiam a conexão direta: tente outra rede.',
+  mudo: 'A sala não respondeu. Confira o código e peça para quem criou a sala deixar a tela da sala aberta. Depois tente de novo.',
+  sinal: 'Sem conexão com o servidor de salas. Confira a internet e tente de novo.', sem_resposta: 'O anfitrião não respondeu. Tente de novo.', suporte: 'Este navegador não tem conexão direta (WebRTC).'
+};
+K.net.errMsg = e => (e && NET_ERR[e.why]) || (e && e.msg) || 'Algo deu errado na conexão.';
+K.net.inviteUrl = code => { try { return location.origin + location.pathname + '?sala=' + code; } catch (e) { return '?sala=' + code; } };
+/* copiar com plano B (dentro de iframe sem permissão de área de transferência, o navigator.clipboard falha) */
+K.net.copy = txt => new Promise(res => {
+  const fb = () => { try { const t = document.createElement('textarea'); t.value = txt; t.style.cssText = 'position:fixed;left:-999px;top:0;opacity:0'; document.body.appendChild(t); t.select(); const ok = document.execCommand('copy'); t.remove(); res(ok); } catch (e) { res(false); } };
+  try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() => res(true), fb); else fb(); } catch (e) { fb(); }
+});
+const MW = () => K.v.W, MH = () => K.v.H, MDX = () => Math.max(0, MW() - 384) >> 1;
+/* quebra um aviso longo em até 3 linhas que cabem na tela */
+const nota = (g, s, y, c) => K.wrap(s, Math.min(MW() - 16, 360)).slice(0, 3).forEach((l, i) => K.txt(g, l, MW() / 2, y + i * 10, { al: 'c', c: c || P.grey }));
+const voltar = (on, x) => UI.button({ x: x === undefined ? 8 : x, y: MH() - 24, w: 70, h: 18, label: '← VOLTAR', snd: 'ui_volta', on });
+/* nome e desenho do taco ativo de um jogador */
+const cueDe = id => { K.cuesPrep(); return REG.cue[id] || REG.cue.padrao; };
+
+/* ---------------------------------------------------------------- menu */
+K.defScene('mpmenu', {
+  enter(a) { this.msg = (a && a.msg) || ''; this.busy = false; K.music('mapa'); K.mpNick(); const x = MW() / 2 - 80;
+    UI.button({ x, y: 66, w: 160, h: 20, label: 'CRIAR SALA', on: () => this.criar() });
+    UI.button({ x, y: 92, w: 160, h: 20, label: 'ENTRAR COM CÓDIGO', on: () => { if (!this.busy) K.go('mpjoin'); } });
+    UI.button({ x: MW() / 2 + 28, y: 127, w: 66, h: 14, label: 'TROCAR', on: () => K.mpNickNew() });
+    voltar(() => this.back()); UI.fsIcon(); UI.focus = 0; },
+  back() { if (!this.busy) K.go('titulo'); },
+  draw(g) { K.drawSpace(g, K.time); const cx = MW() / 2;
+    K.txt(g, 'MULTIPLAYER', cx, 10, { al: 'c', c: P.gold, s: 2 }); K.txt(g, '1 contra 1 · sala privada · todas as mesas liberadas', cx, 32, { al: 'c', c: P.grey }); K.txt(g, 'atributos iguais para os dois · o taco é só o desenho', cx, 43, { al: 'c', c: P.grey });
+    K.panel(g, cx - 100, 120, 200, 42, {}); K.txt(g, 'SEU NOME', cx - 92, 125, { c: P.grey }); K.txt(g, SAVE.mp.nick, cx - 92, 137, { c: P.lime });
+    K.txt(g, 'taco: ' + cueDe(K.mpCue()).nome, cx - 92, 149, { c: P.dim });
+    nota(g, this.msg || 'Precisa de internet. Vocês jogam ligados direto, sem servidor de jogo.', 170, this.msg ? P.pink : P.grey); },
+  criar() {
+    if (this.busy) return; if (!K.net.supported()) { this.msg = NET_ERR.suporte; return; } this.busy = true; this.msg = '';
+    K.mp.rodada = 0; K.net.host({ name: K.mpNick(), mode: '1x1', level: SAVE.mp.mesa && K.mpMesa(SAVE.mp.mesa).id === SAVE.mp.mesa ? SAVE.mp.mesa : K.mpMesas()[0].id }).then(() => { this.busy = false; K.mp.meuPerfil(); K.go('mplobby'); }, e => { this.busy = false; this.msg = K.net.errMsg(e); });
+  },
+});
+/* manda o taco ativo (só o desenho) para a sala */
+K.mp.meuPerfil = () => { const cue = K.mpCue(); if (K.net.role === 'host' && K.net.room) { K.net.room.players[0].cue = cue; K.net.setRoom({}); } else K.net.toHost({ t: 'perfil', cue }, true); };
+
+/* ---------------------------------------------------------------- entrar com código */
+const LETRAS = K.net.CODE_A.split('');
+K.defScene('mpjoin', {
+  enter(a) { this.code = K.net.cleanCode((a && a.code) || K.net.pendingCode || ''); K.net.pendingCode = null; this.msg = ''; this.busy = false; K.music('mapa'); K.mpNick();
+    const cols = 8, kw = 38, kh = 16, gx = 2, x0 = MW() / 2 - (cols * kw + (cols - 1) * gx) / 2, y0 = 72;
+    LETRAS.concat(['APAGA']).forEach((ch, i) => UI.button({ x: x0 + (i % cols) * (kw + gx), y: y0 + ((i / cols) | 0) * (kh + gx), w: kw, h: kh, label: ch, c: ch === 'APAGA' ? P.pink : null, on: () => this.key(ch) }));
+    UI.button({ x: MW() / 2 - 84, y: 150, w: 100, h: 18, label: 'ENTRAR', on: () => this.entrar() });
+    UI.button({ x: MW() / 2 + 20, y: 150, w: 64, h: 18, label: '← VOLTAR', snd: 'ui_volta', on: () => this.back() });
+    UI.fsIcon(); UI.focus = 0; },
+  back() { if (!this.busy) K.go('mpmenu'); },
+  key(ch) { if (this.busy) return; if (ch === 'APAGA') this.code = this.code.slice(0, -1); else if (this.code.length < 4 && K.net.CODE_A.includes(ch)) this.code += ch; this.msg = ''; },
+  entrar() {
+    if (this.busy) return; if (this.code.length !== 4) { this.msg = NET_ERR.codigo; return; } if (!K.net.supported()) { this.msg = NET_ERR.suporte; return; }
+    this.busy = true; this.msg = ''; K.net.join(this.code, K.mpNick()).then(() => { this.busy = false; K.mp.meuPerfil(); K.go('mplobby'); }, e => { this.busy = false; this.msg = K.net.errMsg(e); });
+  },
+  draw(g) { K.drawSpace(g, K.time); const cx = MW() / 2;
+    K.txt(g, 'ENTRAR NA SALA', cx, 8, { al: 'c', c: P.gold, s: 2 }); K.txt(g, this.busy ? 'conectando...' : 'código que o seu amigo mandou', cx, 28, { al: 'c', c: P.grey });
+    for (let i = 0; i < 4; i++) { const x = cx - 76 + i * 40, on = i === this.code.length && !this.busy && (K.time * 3 | 0) % 2; K.panel(g, x, 41, 32, 26, { line: on ? P.lime : undefined }); if (this.code[i]) K.txt(g, this.code[i], x + 16 - K.tw(this.code[i], 2) / 2, 47, { c: P.white, s: 2 }); }
+    nota(g, this.msg || (K.input.last === 'touch' ? 'Toque nas letras do código.' : 'Digite o código, ou cole o link, e aperte Enter.'), 176, this.msg ? P.pink : P.grey); },
+});
+/* teclado físico e colar na tela de código (antes do motor: W/A/S/D não podem mover o foco dos botões) */
+document.addEventListener('keydown', e => {
+  if (K.sceneName !== 'mpjoin' || !K.scene || K.tr.on) return; const sc = K.scene, k = e.key || '';
+  if (/^[a-zA-Z0-9]$/.test(k)) { sc.key(k.toUpperCase()); e.preventDefault(); e.stopPropagation(); }
+  else if (k === 'Backspace') { sc.key('APAGA'); e.preventDefault(); e.stopPropagation(); }
+  else if (k === 'Enter' && sc.code.length === 4) { sc.entrar(); e.preventDefault(); e.stopPropagation(); }
+}, true);
+document.addEventListener('paste', e => { if (K.sceneName !== 'mpjoin') return; let t = ''; try { t = e.clipboardData.getData('text') || ''; } catch (x) {} const m = /sala=([A-Za-z0-9]{4})/.exec(t); K.scene.code = K.net.cleanCode(m ? m[1] : t); e.preventDefault(); });
+
+/* ---------------------------------------------------------------- sala */
+const ART = {};   // prévia da mesa (cache por mesa)
+function arteMesa(id) { if (ART[id] !== undefined) return ART[id]; try { const T = PL.prep(REG.table[id]), rl = T.trilho || 9, s2 = 2 * Math.min(172 / (T.w + 2 * rl), 58 / (T.h + 2 * rl)); ART[id] = { T, art: K.tableArt(T, s2), k: s2 / 2, rl }; } catch (e) { console.error('prévia da mesa', id, e); ART[id] = null; } return ART[id]; }
+K.defScene('mplobby', {
+  enter() { this.msg = ''; this.copiado = 0; K.music('mapa'); const R = K.net.room; if (!R) { K.go('mpmenu'); return; } arteMesa(K.mpMesa(R.level).id);   // a prévia já nasce na entrada (o 1º desenho da cena roda antes do 1º update)
+    const host = K.net.role === 'host', cx = MW() / 2, L = K.mpMesas(), idx = () => Math.max(0, L.findIndex(m => m.id === K.net.room.level));
+    const comp = navigator.share && K.input.last === 'touch';
+    UI.button({ x: comp ? cx - 116 : cx - 55, y: 42, w: 110, h: 14, label: 'COPIAR LINK', on: () => K.net.copy(K.net.inviteUrl(K.net.room.code)).then(ok => { this.copiado = ok ? 2 : 0; if (!ok) this.msg = 'Não consegui copiar: mande o código ' + K.net.room.code; }) });
+    if (comp) UI.button({ x: cx + 6, y: 42, w: 110, h: 14, label: 'COMPARTILHAR', on: () => { try { navigator.share({ title: K.game.nome, text: 'Bora uma partida? Sala ' + K.net.room.code, url: K.net.inviteUrl(K.net.room.code) }).catch(() => {}); } catch (e) {} } });
+    if (host) { const set = d => { const m = L[(idx() + d + L.length) % L.length]; SAVE.mp.mesa = m.id; K.persist(); K.net.setRoom({ level: m.id }); };
+      UI.button({ x: MDX() + 196, y: 142, w: 22, h: 16, label: '<', on: () => set(-1) }); UI.button({ x: MDX() + 350, y: 142, w: 22, h: 16, label: '>', on: () => set(1) }); }
+    UI.button({ id: 'pronto', x: cx - 142, y: MH() - 24, w: 132, h: 18, label: '', lbl: () => host ? 'COMEÇAR' : (this.eu() && this.eu().ready ? 'NÃO ESTOU PRONTO' : 'ESTOU PRONTO'),
+      on: () => { if (host) { if (K.mp.comecar()) return; this.msg = K.net.room.players.length < 2 ? 'Falta o outro jogador entrar.' : 'Espere o convidado ficar pronto.'; } else K.net.setReady(!(this.eu() && this.eu().ready)); } });
+    UI.button({ x: cx + 10, y: MH() - 24, w: 100, h: 18, label: 'SAIR DA SALA', snd: 'ui_volta', on: () => this.back() });
+    for (const b of UI.btns) if (b.lbl) Object.defineProperty(b, 'label', { get: b.lbl, configurable: true });   // rótulo lê o valor AO DESENHAR (lição 19)
+    UI.fsIcon(); UI.focus = host ? 0 : UI.btns.findIndex(b => b.id === 'pronto'); },
+  eu() { return K.net.room && K.net.room.players.find(p => p.id === K.net.me); },
+  update(dt) { this.copiado = Math.max(0, this.copiado - dt); if (!K.net.room) K.go('mpmenu', { msg: this.msg || 'A sala fechou.' }); else arteMesa(K.mpMesa(K.net.room.level).id); },   // a prévia nasce aqui (fora do desenho): gerar a arte da mesa dentro do draw custava um quadro e a varredura de textos contava o logotipo da mesa como texto da tela
+  back() { K.net.leave(); K.go('mpmenu'); },
+  draw(g) { K.drawSpace(g, K.time); const R = K.net.room; if (!R) return; const host = K.net.role === 'host', cx = MW() / 2, dx = MDX();
+    K.txt(g, 'SALA', cx, 3, { al: 'c', c: P.grey }); K.txt(g, R.code.split('').join(' '), cx, 12, { al: 'c', c: P.gold, s: 3 });
+    if (this.copiado > 0) K.txt(g, 'link copiado!', cx, 58, { al: 'c', c: P.lime });
+    /* jogadores */
+    K.panel(g, dx + 8, 62, 176, 104, {}); K.txt(g, 'JOGADORES', dx + 16, 66, { c: P.gold });
+    for (let i = 0; i < 2; i++) { const p = R.players[i], y = 80 + i * 40; if (!p) { K.txt(g, 'esperando jogador...', dx + 16, y + 6, { c: P.dim }); K.txt(g, 'mande o código ou o link', dx + 16, y + 18, { c: P.dim }); continue; }
+      const cue = cueDe(p.cue); let tc = 'taco: ' + cue.nome; while (K.tw(tc) > 140 && tc.length > 8) tc = tc.slice(0, -2);   // nome de taco comprido não invade a borda
+      K.txt(g, (p.host ? '★ ' : '') + String(p.name).toUpperCase() + (p.id === K.net.me ? ' (VOCÊ)' : ''), dx + 16, y, { c: P.white });
+      K.rect(g, dx + 16, y + 13, 8, 3, cue.cor || P.chrome); K.txt(g, tc, dx + 28, y + 11, { c: P.grey });
+      K.txt(g, p.ready ? 'PRONTO' : 'esperando', dx + 16, y + 22, { c: p.ready ? P.lime : P.dim }); }
+    /* mesa */
+    const m = K.mpMesa(R.level), A = arteMesa(m.id); K.panel(g, dx + 192, 62, 184, 104, {}); K.txt(g, 'MESA', dx + 200, 66, { c: P.gold });
+    if (A) { const x0 = dx + 192 + 92 - (A.T.w * A.k) / 2, y0 = 78 + 29 - (A.T.h * A.k) / 2; g.drawImage(A.art, x0 - A.art.pad / 2, y0 - A.art.pad / 2, A.art.width / 2, A.art.height / 2); }
+    K.txt(g, m.nome.toUpperCase(), dx + 192 + 92, 142, { al: 'c', c: P.white }); K.txt(g, m.planeta, dx + 192 + 92, 152, { al: 'c', c: P.grey });
+    const msg = this.msg || (host ? (R.players.length < 2 ? 'Mande o código ' + R.code + ' para um amigo.' : K.net.allReady() ? 'Tudo pronto: pode começar!' : 'Esperando o convidado ficar pronto.') : 'Ping ' + Math.round(K.net.rtt(0) || 0) + ' ms · quem criou a sala escolhe a mesa e começa a partida.');
+    nota(g, msg, 170, this.msg ? P.pink : P.grey); },
+});
+/* convite por link: ?sala=K7QX abre a tela de entrar; sala fechada fora da partida volta ao menu */
+try { const q = new URLSearchParams(location.search).get('sala'); if (q) { K.net.pendingCode = K.net.cleanCode(q); if (!K.debug.first) K.debug.first = 'mpjoin'; } } catch (e) {}
+K.net.on('hostLeft', () => { if (K.sceneName === 'mplobby' || K.sceneName === 'mpresultado') K.go('mpmenu', { msg: 'O anfitrião fechou a sala.' }); });
+K.net.on('lobby', () => { if (K.sceneName === 'mpresultado') K.go('mplobby'); });
+
+/* ---------------------------------------------------------------- resultado */
+K.defScene('mpresultado', {
+  enter(r) { this.r = r; this.t = 0; const host = K.net.role === 'host', cx = MW() / 2;
+    UI.button({ id: 'revanche', x: cx - 142, y: MH() - 24, w: 132, h: 18, label: '', lbl: () => !K.net.room || (r.mp && r.mp.wo) ? 'REVANCHE INDISPONÍVEL' : host ? 'REVANCHE' : 'ESPERAR REVANCHE',
+      dis: () => (!K.net.room || (r.mp && r.mp.wo)) ? 'O outro jogador saiu da sala.' : !host ? 'O anfitrião decide a revanche: a sala volta sozinha.' : null, on: () => { if (host && K.net.room) { K.net.backToLobby(); K.go('mplobby'); } } });
+    UI.button({ x: cx + 10, y: MH() - 24, w: 100, h: 18, label: 'SAIR DA SALA', snd: 'ui_volta', on: () => this.back() });
+    for (const b of UI.btns) if (b.lbl) Object.defineProperty(b, 'label', { get: b.lbl, configurable: true });
+    K.music(r.venceu ? 'vitoria' : 'derrota'); UI.fsIcon(); UI.focus = 0; },
+  update(dt) { this.t += dt; if (K.net.room && K.net.room.st === 'lobby' && !K.tr.on) K.go('mplobby'); },   // a revanche pode chegar enquanto a partida ainda fechava (rede lenta): o resultado olha o estado da sala
+  back() { K.net.leave(); K.go('mpmenu'); },
+  draw(g) { K.drawSpace(g, K.time); const r = this.r, cx = MW() / 2;
+    K.txt(g, r.venceu ? 'VITÓRIA!' : 'DERROTA', cx, 30, { al: 'c', c: r.venceu ? P.lime : P.pink, s: 3 });
+    if (r.motivo) K.wrap(r.motivo, 300).slice(0, 2).forEach((l, i) => K.txt(g, l, cx, 62 + i * 10, { al: 'c', c: P.white }));
+    K.panel(g, cx - 90, 90, 180, 52, {}); const mesa = (REG.table[r.mesa] || {}).nome || r.mesa;
+    K.txt(g, mesa.toUpperCase(), cx, 96, { al: 'c', c: P.gold }); K.txt(g, 'tacadas: ' + r.tacadas + '   suas faltas: ' + r.faltas, cx, 112, { al: 'c', c: P.white }); K.txt(g, r.mp && r.mp.wo ? 'o outro jogador saiu' : 'sem créditos neste modo', cx, 126, { al: 'c', c: P.dim });
+    nota(g, K.net.role === 'host' ? 'REVANCHE volta à sala; quem quebra alterna.' : 'O anfitrião decide a revanche: a sala volta sozinha.', 160); },
+});
 
 {
 /*==CONTENT:mesas==  DONO: designer de mesas A (MVP 0.2.0). Mesas: hangar7 (clássica), empenada (pano em ondas), brasil (formato temático).
@@ -3440,6 +3873,7 @@ K.defScene('titulo', {
     if (SAVE.game) b('CONTINUAR', () => K.go('mapa'), P.lime);
     b(SAVE.game ? 'NOVO JOGO' : 'COMEÇAR', () => { if (SAVE.game) UI.confirm({ titulo: 'NOVO JOGO?', texto: 'O progresso da campanha atual será apagado. As opções ficam.', ok: 'COMEÇAR', on: () => { K.newGame(); K.go('dificuldade'); } }); else K.go('dificuldade'); }, SAVE.game ? null : P.lime);
     b('PARTIDA RÁPIDA', () => K.partida({ mesa: REG.table.hangar7 ? 'hangar7' : 'classica', rival: Object.keys(REG.rival)[0], depois: () => K.go('titulo') }));
+    b('MULTIPLAYER', () => K.go('mpmenu'));   // 2.1.0: sala privada 1×1 pelo JGK-NET
     y += 2; const w3 = 92, g3 = 5, x3 = (W - (w3 * 3 + g3 * 2)) / 2;
     [['SALA DE SOM', () => K.go('som')], ['OPÇÕES', () => K.go('opcoes', { volta: 'titulo' })], ['CRÉDITOS', () => K.go('creditos')]].forEach(([label, on], i) => UI.button({ x: x3 + i * (w3 + g3), y, w: w3, h: 18, label, on }));
     UI.focus = 0;
@@ -4222,7 +4656,7 @@ K.creditos = () => [
   { t: K.game.nome, c: P.gold, s: 2, gap: 20 }, { t: 'versão ' + K.version, c: P.dim, gap: 24 },
   { t: 'Desenvolvido e Dirigido por', c: P.grey }, { t: 'Pedro Javarotti', c: P.white, s: 2, gap: 26 },
   { t: 'Feito por um time de IA', c: P.lime, gap: 14 },
-  { t: 'Gerente: Claude Sonnet 5.5 · esforço alto', c: P.white }, { t: 'motor, física, sampler, IA e ferramentas', c: P.grey },
+  { t: 'Gerente: Claude Sonnet 5.5 · esforço alto', c: P.white }, { t: 'motor, física, sampler, IA, multiplayer e ferramentas', c: P.grey },
   { t: 'Agentes: Claude Sonnet · esforço alto', c: P.white, gap: 14 },
   { t: 'Mesas: três designers de mesa', c: P.grey }, { t: 'Retratos: ilustrador', c: P.grey }, { t: 'História e falas: roteirista', c: P.grey },
   { t: 'Trilha e efeitos: compositor', c: P.grey }, { t: 'Logo e menus: designer de UX', c: P.grey }, { t: 'Artes dos tacos: artista de tacos', c: P.grey }, { t: 'Testes: QA', c: P.grey, gap: 24 },
