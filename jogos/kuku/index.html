@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="mobile-web-app-capable" content="yes">
-<title>Kuku e a Semente do Sol 2.10</title>
+<title>Kuku e a Semente do Sol 2.10.1</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;900&display=swap" rel="stylesheet">
@@ -26,10 +26,13 @@ const ASSETS={"raster":{"kuku_face_n":{"src":"data:image/webp;base64,UklGRqrMAAB
 <script>
 /*==ENGINE:core==  núcleo: utilitários, canvas, loop de passo fixo, cenas, transições, save. (motor JGK — Javarotti Game Kit) */
 'use strict';
-const K = window.K = { version: '2.10', /* suba a cada rodada de correções: tela inicial e créditos leem daqui */ debug: window.__KDBG || {} };
+const K = window.K = { version: '2.10.1', /* suba a cada rodada de correções: tela inicial e créditos leem daqui */ debug: window.__KDBG || {} };
 const $ = id => document.getElementById(id);
-const TAU = Math.PI * 2, VH = 540, DT = 1 / 120;
-let VW = 960, PR = 1;
+const TAU = Math.PI * 2;
+const VH = 540;
+const DT = 1 / 120;
+let VW = 960;
+let PR = 1;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
 const R = (a, b) => a + Math.random() * (b - a);
@@ -56,14 +59,17 @@ const SAVE = K.save = { done: {}, seeds: 0, lives: 3, intro: 0, end: 0, seen: {}
 try { const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); if (s) { Object.assign(SAVE, s, { opt: Object.assign(SAVE.opt, s.opt || {}) }); const so = s.opt || {}; if (so.sv === undefined) SAVE.opt.sv = so.snd === 0 ? 0 : 100; if (so.mv === undefined) SAVE.opt.mv = so.mus === 0 ? 0 : 100; } } catch (e) {}
 SAVE.opt.snd = SAVE.opt.sv > 0 ? 1 : 0; SAVE.opt.mus = SAVE.opt.mv > 0 ? 1 : 0;
 /* qualidade: qa=1 → automático (só reduz em memória, nunca grava); qa=0 → escolha manual do jogador, respeitada sempre */
-K.qRun = 1; const QEFF = K.qEff = () => SAVE.opt.qa ? Math.min(K.qRun, 2) : SAVE.opt.q;
+K.qRun = 1;
+const QEFF = K.qEff = () => SAVE.opt.qa ? Math.min(K.qRun, 2) : SAVE.opt.q;
 K.qLabel = () => 'Gráficos: ' + (SAVE.opt.qa ? 'automático' : ['leves', 'médios', 'altos'][SAVE.opt.q]);
 K.qCycle = () => { const o = SAVE.opt; if (o.qa) { o.qa = 0; o.q = 0; } else if (o.q < 2) o.q++; else { o.qa = 1; K.qRun = 1; } if (typeof resize === 'function') resize(); };
 K.persist = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(SAVE)); } catch (e) {} };
 K.resetSave = () => { SAVE.done = {}; SAVE.seeds = 0; SAVE.lives = 3; SAVE.intro = 0; SAVE.end = 0; SAVE.seen = {}; K.persist(); };
 
 /* ------------------------------------------------------------------ canvas / viewport */
-const cv = $('cv'), ctx = cv.getContext('2d', { alpha: false }), wrap = $('wrap');
+const cv = $('cv');
+const ctx = cv.getContext('2d', { alpha: false });
+const wrap = $('wrap');
 const VIEW = K.view = { rot: false, sc: 1, safeL: 0, safeR: 0, safeT: 0, safeB: 0, touch: false };
 function readSafe() {
   const p = $('safe'); if (!p) return; const cs = getComputedStyle(p), f = k => (parseFloat(cs[k]) || 0) / VIEW.sc;
@@ -174,7 +180,9 @@ K.boot = async first => {
   requestAnimationFrame(t => { _last = t; requestAnimationFrame(tick); });
 };
 
+/*==MODULO:src/engine/01-ui-input.js==*/ const { UI, IN, INP, ptApply } = (() => {
 /*==ENGINE:ui-input==  texto/painéis/botões em canvas, regiões clicáveis com foco, teclado, gamepad e controles de toque */
+
 /* ------------------------------------------------------------------ desenho de UI */
 const FONT = { lilita: "'Lilita One',Impact,'Arial Black',sans-serif", nunito: "Nunito,system-ui,sans-serif" };
 /* K.text(c, 'oi', x, y, {size, color, align, base, stroke, sw, font:'lilita'|'nunito', weight, alpha, shadow, rot, maxW}) */
@@ -413,7 +421,11 @@ INP.drawTouch = c => {
   } else { btn(T.L, INP.tL, '◀', '#F0DFC0', T.L.r * .7); btn(T.Rr, INP.tR, '▶', '#F0DFC0', T.L.r * .7); btn(T.D, INP.tDown, '▼', '#8fb8ff', T.D.r * .7); }
 };
 
+return { UI, IN, INP, ptApply };
+})();
+/*==MODULO:src/engine/02-audio.js==*/ (() => {
 /*==ENGINE:audio==  sintetizador WebAudio: efeitos por função + tracker de música por padrões de texto */
+
 const AU = K.audio = { c: null, sg: null, mg: null, eg: null, nb: null, sfx: {}, songs: {}, cur: null, name: null, step: 0, next: 0 };
 AU.init = () => {
   if (AU.c) { if (AU.c.state === 'suspended' && !AU.asleep) AU.c.resume().catch(() => {}); return; }
@@ -540,7 +552,10 @@ AU.tick = () => {
   d('count', t => t('square', 1400, 1400, .03, .05)); d('star', t => { t('triangle', 1318, 1318, .1, .12); t('triangle', 1760, 1760, .2, .12, .08); });
 })();
 
+})();
+/*==MODULO:src/engine/03-assets.js==*/ const { SPR, AST } = (() => {
 /*==ENGINE:assets==  atlas raster (WebP) + folhas SVG rasterizadas sob demanda; registro único de sprites e desenho */
+
 /* global ASSETS: { raster:{nome:{src:'data:image/webp;base64,..',meta:{anims}}}, art:'<base64 deflate-raw do JSON {nome:arte}>' } */
 const SPR = {};            // chave -> { img, k, f:[[x,y]], w,h (px de folha), ax, ay, s (lógico por px de folha), fps, loop }
 const ART = {};            // nome -> arte SVG (sheet | atlas | world) já descomprimida
@@ -687,7 +702,11 @@ K.pattern = (c, key, fr) => {
   return p;
 };
 
+return { SPR, AST };
+})();
+/*==MODULO:src/engine/04-fx.js==*/ const { FX } = (() => {
 /*==ENGINE:fx==  partículas, textos flutuantes, tremor de tela, hit-stop, clima ambiente */
+
 const FX = K.fx = { p: [], shake: 0, flash: 0, flashCol: '#fff', freeze: 0, amb: [], ambKind: null, max: 340 };
 FX.clear = () => { FX.p.length = 0; FX.shake = 0; FX.flash = 0; FX.freeze = 0; };
 /* partícula genérica. k: 0 círculo · 1 pena (elipse girando) · 2 faísca (risco) · 3 sprite (key em c) · 4 anel · 5 texto (c = string, col em o.col) · 6 estrela */
@@ -755,11 +774,18 @@ FX.ambientDraw = (c, camX, dt, t) => {
   c.globalAlpha = 1;
 };
 
+return { FX };
+})();
 /*==ENGINE:world==  mundos, construtor de fases (DSL), objetos interativos e desenho do cenário */
-const WORLDS = K.worlds = {}, WORLD_ORDER = K.worldOrder = [], LEVELS = K.levels = [];
-let L = null, pl = null;
+const WORLDS = K.worlds = {};
+const WORLD_ORDER = K.worldOrder = [];
+const LEVELS = K.levels = [];
+let L = null;
+let pl = null;
 const G = K.g = { lv: null, idx: 0, t: 0, time: 0, cam: 0, camY: 0, camT: 0, msg: '', msgT: 0, lives: 3, seeds: 0, penas: [0, 0, 0], egg: 0, won: 0, kills: 0, combo: 0, comboT: 0, windX: 0, cheat: false, lavaY: 0, deaths: 0, bossName: '' };
-const GY = 430, GB = 800, OUT = '#2A1810';
+const GY = 430;
+const GB = 800;
+const OUT = '#2A1810';
 /* K.defWorld('mata', { nome, amb:'pollen', song:'mata', liquid:'#2e7fb0', liquidHurt:true, faller:'coco', partCol:'#7C4B29', dark:0 }) */
 K.defWorld = (id, w) => { w.id = id; w.n = WORLD_ORDER.length; WORLDS[id] = w; WORLD_ORDER.push(id); };
 /* K.defLevel({ id:'1-1', world:'mata', nome:'Primeiro Pulo', chefe:'javali'?, song?, dica?, build(A){...} })  — A = construtor (ver abaixo) */
@@ -1016,7 +1042,12 @@ function drawWorldFront(c) {
   }
 }
 
+/*==MODULO:src/engine/06-player.js==*/ const { newPlayer, startPower, hurt, comboKill, plUpdate, drawPlayer } = (() => {
 /*==ENGINE:player==  controle do herói: corrida, pulo, asas, planar, mergulho, bicada, investida aérea, power-ups, canhão, cipó */
+
+
+
+
 const PH = { G: 2100, VMAX: 300, ACEL: 2300, ATR: 2100, JUMP: 720, W: 34, H: 72 };
 K.PH = PH;
 function newPlayer() {
@@ -1226,8 +1257,18 @@ function drawPlayer(c) {
   if (p.peck > 0) { c.fillStyle = 'rgba(255,255,255,.75)'; for (let i = 0; i < 3; i++) c.fillRect(x - p.face * (40 + i * 16), y - 60 + i * 16, -p.face * 26, 3); }
 }
 
+return { newPlayer, startPower, hurt, comboKill, plUpdate, drawPlayer };
+})();
+/*==MODULO:src/engine/07-entities.js==*/ const { ENEMIES, BOSSES, spawnEnemy, enUpdate, enDraw, projUpdate, projDraw, BO } = (() => {
 /*==ENGINE:entities==  inimigos (registro + cérebros), projéteis, estrutura de chefes */
-const ENEMIES = K.enemies = {}, BOSSES = K.bosses = {};
+
+
+
+
+
+
+const ENEMIES = K.enemies = {};
+const BOSSES = K.bosses = {};
 /* K.defEnemy('besouro', { sheet:'besouro', w:40, h:36 (hitbox lógico), stomp:1, peck:1, dive:1, air:0, imm:0, hp:1, col:'#9A6A44', oy:0,
  *    init(e), update(e, dt, P) — P = {cx,cy,dx,dy} do jogador relativo ao inimigo —, anim(e) -> ['walk', frame],
  *    stompable(e) / peckable(e) opcionais para estados (ex.: baiacu inflado) })
@@ -1424,7 +1465,17 @@ const BO = K.boss = {
   }
 };
 
+return { ENEMIES, BOSSES, spawnEnemy, enUpdate, enDraw, projUpdate, projDraw, BO };
+})();
+/*==MODULO:src/engine/08-game.js==*/ const { PLAY, veil } = (() => {
 /*==ENGINE:game==  cena de jogo: fluxo da fase, itens, câmera, HUD, pausa, placar de fim de fase, game over */
+
+
+
+
+
+
+
 const PLAY = K.play = { st: 'play', idx: 0, t: 0, tally: null, banner: 0 };
 K.levelIndex = id => LEVELS.findIndex(l => l.id === id);
 K.isUnlocked = i => i === 0 || !!SAVE.done[LEVELS[i - 1].id] || G.cheat || !!K.debug.unlock;
@@ -1699,7 +1750,16 @@ Object.assign(K.debug, {
 });
 Object.defineProperties(K, { L: { get: () => L }, pl: { get: () => pl } });
 
+return { PLAY, veil };
+})();
+/*==MODULO:src/engine/09-scenes.js==*/ (() => {
 /*==ENGINE:scenes==  cena de história (cutscenes com retrato e texto datilografado) + título e mapa básicos (substituíveis pelo conteúdo) */
+
+
+
+
+
+
 const CUTS = K.cutscenes = {};
 /* K.defCutscene('intro', { bg:'mapa' (arte de mundo p/ o fundo), music:'titulo', pages:[ { face:'h_happy' (chave de sprite; 'abutrao.fly' p/ folhas),
  *     who:'Kuku', text:'...', side:'l'|'r', fx:'shake'|'flash'|null } ] })
@@ -1751,6 +1811,7 @@ K.defScene('map', {
   }
 });
 
+})();
 {
 /*==CONTENT:worlds==  definição dos 5 mundos */
 K.defWorld('mata',   { nome: 'Mata Zoada',      amb: 'pollen', ambN: 26, song: 'mata',   liquid: '#2f86b8', liquidPart: '#bfe6ff', faller: 'coco',  partCol: '#B77A3F', fallCol: '#8A5A34', cor: '#4E9A3C' });
