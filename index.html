@@ -295,7 +295,7 @@
       <article class="game pedrada">
         <button class="poster" type="button" data-play="pedrada" aria-label="Jogar Pedrada de Palito">
           <img src="assets/pedrada.jpg" width="960" height="540" alt="Tela inicial do Pedrada de Palito: título em marcador sobre folha de caderno quadriculado, com bonecos de palito ao redor dos botões Jogar e Multiplayer">
-          <span class="ver" aria-hidden="true">v1.2.2</span>
+          <span class="ver" aria-hidden="true">v1.2.3</span>
         </button>
         <h2>Pedrada de Palito</h2>
         <p>Tiro em primeira pessoa no estilo Doom. A arma base é um estilingue: puxe o elástico, solte e derrube a turma de palitos de papel recortado. Pegue armas e poderes pelo cenário. São 10 fases, com chefes nas fases 3, 6, 9 e 10. E agora dá para jogar contra um amigo pela internet.</p>
@@ -462,7 +462,7 @@
 const GAMES = {
   nacar:   { title: 'Nácar',                   path: 'jogos/nacar/', v: '9.2.76' },
   'cacos-de-sol': { title: 'Cacos de Sol',     path: 'jogos/cacos-de-sol/', v: '1.4.2' },
-  pedrada: { title: 'Pedrada de Palito',       path: 'jogos/pedrada/', v: '1.2.2' },
+  pedrada: { title: 'Pedrada de Palito',       path: 'jogos/pedrada/', v: '1.2.3' },
   sinuca:  { title: 'Sinuca Intergaláctica',   path: 'jogos/sinuca/', v: '2.1.2' },
   kuku:    { title: 'Kuku e a Semente do Sol', path: 'jogos/kuku/', v: '2.10' },
   'javas-brick':  { title: "Java's Brick",      path: 'jogos/javas-brick/', v: '1.0.21' }
@@ -527,6 +527,7 @@ const HIST = {
     ['1.0', null, 'Primeira versão completa: plataforma 2D em um único arquivo, jogável no celular e no computador.']
   ],
   pedrada: [
+    ['1.2.3', '2026-11-30T16:36', 'Por dentro: o motor do jogo foi reorganizado em módulos, para crescer com menos risco. Nada muda no jeito de jogar.'],
     ['1.2.2', '2026-11-28T19:55', 'No multiplayer, você digita o seu nome ao criar ou entrar na sala (letras e números, até 3 palavras e 20 caracteres). Ele fica salvo e já vem preenchido na próxima vez.'],
     ['1.2.1', '2026-11-28T10:00', 'Correção: entrar na sala pelo código volta a conectar (antes ninguém entrava).'],
     ['1.2.0', '2026-11-26T12:54', 'Multiplayer: mata-mata 1 contra 1 pela internet, em sala privada por código ou link.'],
